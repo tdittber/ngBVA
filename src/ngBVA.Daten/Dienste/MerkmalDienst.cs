@@ -1,0 +1,57 @@
+using Microsoft.EntityFrameworkCore;
+using ngBVA.Daten.Entitaeten;
+
+namespace ngBVA.Daten.Dienste;
+
+public class MerkmalDienst(BvaDbContext db)
+{
+    /// <summary>Aktive Merkmale der Familie einschließlich der von übergeordneten Familien geerbten.</summary>
+    public async Task<List<TeiMerkmal>> MerkmaleDerFamilieAsync(int familieId, CancellationToken ct = default)
+    {
+        // Es gibt nur wenige Familien, deshalb wird die Hierarchie im Speicher aufgelöst.
+        var parents = await db.Familien.ToDictionaryAsync(f => f.Id, f => f.ParentId, ct);
+        var linie = new HashSet<int>();
+        // Add liefert bei einem Zyklus false und beendet damit die Schleife.
+        for (int? id = familieId; id is { } aktuell && linie.Add(aktuell);)
+            id = parents.GetValueOrDefault(aktuell);
+
+        return await db.Merkmale.Aktive()
+            .Where(m => db.FamilieMerkmale.Any(fm => fm.MerkmalId == m.Id && linie.Contains(fm.FamilieId)))
+            .OrderBy(m => m.Bezeichnung)
+            .ToListAsync(ct);
+    }
+
+    /// <summary>Katalogwerte ohne jene, die nur noch inaktiven Teilen zugeordnet sind.</summary>
+    public Task<List<TeiMerkmalWert>> SichtbareWerteAsync(int katalogId, CancellationToken ct = default) =>
+        db.MerkmalWerte
+            .Where(w => w.KatalogId == katalogId)
+            .Where(w => !w.TeilMerkmale.Any() || w.TeilMerkmale.Any(tm => tm.Teil.AktivKz))
+            .OrderBy(w => w.Wert)
+            .ToListAsync(ct);
+
+    public async Task WertSetzenAsync(int teilId, int merkmalId, decimal? zahl = null, string? text = null,
+        int? merkmalWertId = null, CancellationToken ct = default)
+    {
+        var teil = await db.Teile.FindAsync([teilId], ct)
+            ?? throw new RegelverletzungException($"Teil {teilId} ist nicht vorhanden.");
+        var merkmal = (await MerkmaleDerFamilieAsync(teil.FamilieId, ct)).Find(m => m.Id == merkmalId)
+            ?? throw new RegelverletzungException($"Merkmal {merkmalId} gehört nicht zur Familie des Teils.");
+
+        if (merkmal.Typ == MerkmalTyp.Attributiv)
+        {
+            if (zahl is not null || text is not null || merkmalWertId is null
+                || !await db.MerkmalWerte.AnyAsync(w => w.Id == merkmalWertId && w.KatalogId == merkmal.KatalogId, ct))
+                throw new RegelverletzungException($"'{merkmal.Bezeichnung}' braucht einen Wert aus seinem Katalog.");
+        }
+        else if (merkmalWertId is not null || zahl is null == text is null)
+        {
+            throw new RegelverletzungException($"'{merkmal.Bezeichnung}' braucht genau eine Zahl oder einen Text.");
+        }
+
+        var eintrag = await db.TeilMerkmale.FindAsync([teilId, merkmalId], ct);
+        if (eintrag is null)
+            db.TeilMerkmale.Add(eintrag = new TeiTeilMerkmal { TeilId = teilId, MerkmalId = merkmalId });
+        (eintrag.WertZahl, eintrag.WertText, eintrag.MerkmalWertId) = (zahl, text, merkmalWertId);
+        await db.SaveChangesAsync(ct);
+    }
+}

@@ -1,0 +1,35 @@
+# Entwicklungsumgebung. Beide Ports sind nur vom eigenen Rechner erreichbar.
+# Ein anderes Kennwort kann über die Umgebungsvariable NGBVA_DB_KENNWORT gesetzt werden.
+name: ngbva
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: ngbva
+      POSTGRES_USER: ngbva
+      POSTGRES_PASSWORD: ${NGBVA_DB_KENNWORT:-ngbva_dev}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db-daten:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ngbva -d ngbva -h 127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  service:
+    build:
+      context: .
+      dockerfile: src/ngBVA.Service/Dockerfile
+    environment:
+      ConnectionStrings__Ngbva: Host=db;Database=ngbva;Username=ngbva;Password=${NGBVA_DB_KENNWORT:-ngbva_dev}
+    ports:
+      - "127.0.0.1:8085:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db-daten:

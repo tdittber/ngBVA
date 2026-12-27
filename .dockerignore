@@ -1,0 +1,8 @@
+**/bin
+**/obj
+__ALT__
+__Doc
+.git
+.vs
+.vscode
+.env

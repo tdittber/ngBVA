@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ngBVA.Daten/ngBVA.Daten.csproj" />
+    <Project Path="src/ngBVA.Service/ngBVA.Service.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ngBVA.Daten.Tests/ngBVA.Daten.Tests.csproj" />
+    <Project Path="tests/ngBVA.Service.Tests/ngBVA.Service.Tests.csproj" />
+  </Folder>
+</Solution>
