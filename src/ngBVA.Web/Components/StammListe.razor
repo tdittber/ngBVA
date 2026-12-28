@@ -1,7 +1,7 @@
 @* Liste eines Stammdatums mit Suche und Pflegedialog. *@
 @typeparam T where T : class
 
-<PageTitle>@Titel – ngBVA</PageTitle>
+<Seitentitel Text="@Titel" />
 <h1 class="es-section-title">@Titel</h1>
 <div class="es-toolbar">
     <input class="es-input app-suche" type="search" placeholder="Suchen" aria-label="@Titel durchsuchen" @bind="_suche" @bind:event="oninput" />

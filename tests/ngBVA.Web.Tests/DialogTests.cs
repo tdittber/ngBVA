@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using ngBVA.Service;
 using ngBVA.Web.Components.Dialoge;
@@ -38,6 +39,7 @@ public class ServiceFixture : IAsyncLifetime
 public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
 {
     private readonly ServiceClient _client;
+    private readonly IConfigurationRoot _konfiguration = new ConfigurationBuilder().AddInMemoryCollection().Build();
     private int _geschlossen;
 
     public DialogTests(ServiceFixture fixture)
@@ -45,6 +47,7 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         _client = fixture.Client;
         Services.AddSingleton(_client);
         Services.AddScoped<Sitzung>();
+        Services.AddSingleton<IConfiguration>(_konfiguration);
         JSInterop.Mode = JSRuntimeMode.Loose;
         DefaultWaitTimeout = TimeSpan.FromSeconds(5);
     }
@@ -716,6 +719,19 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
 
     private static string[] OffeneGruppen(IRenderedComponent<Register> cut) =>
         [.. cut.FindAll("button[aria-expanded=true]").Select(b => b.TextContent.Trim())];
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("TEST", true)]
+    public void Navigation_zeigt_die_Instanz_in_der_Titelzeile(string? instanz, bool sichtbar)
+    {
+        _konfiguration["Instanz"] = instanz;
+        Assert.Equal(sichtbar ? ["TEST"] : [], Render<MainLayout>().FindAll("header .app-instanz").Select(e => e.TextContent));
+
+        var titel = Render<Components.Seitentitel>(p => p.Add(x => x.Text, "Teile")).FindComponent<PageTitle>();
+        Assert.Equal(sichtbar ? "TEST · Teile – ngBVA" : "Teile – ngBVA", Render(titel.Instance.ChildContent!).Markup);
+    }
 
     [Fact]
     public void Navigation_fuehrt_zu_allen_Seiten()

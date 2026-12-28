@@ -1,10 +1,15 @@
 @inherits LayoutComponentBase
+@inject IConfiguration Konfiguration
 
 <header class="es-header">
     <div>
         <div class="es-header-title">ngBVA</div>
         <div class="es-header-subtitle">Teile- und Auftragsverwaltung</div>
     </div>
+    @if (Konfiguration["Instanz"] is { } instanz && !string.IsNullOrWhiteSpace(instanz))
+    {
+        <div class="app-instanz">@instanz</div>
+    }
 </header>
 <div class="app-rahmen">
     <Register />

@@ -1,0 +1,7 @@
+@inject IConfiguration Konfiguration
+
+<PageTitle>@(string.IsNullOrWhiteSpace(Konfiguration["Instanz"]) ? null : $"{Konfiguration["Instanz"]} · ")@Text – ngBVA</PageTitle>
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+}

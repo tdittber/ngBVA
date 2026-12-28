@@ -389,3 +389,14 @@ body {
         max-height: none;
     }
 }
+
+/* Name der Instanz in der Titelzeile, z.B. TEST. */
+.app-instanz {
+    margin-left: auto;
+    padding: 4px 14px;
+    border-radius: var(--es-radius-control);
+    background: var(--es-accent);
+    color: var(--es-primary);
+    font-size: 15px;
+    font-weight: 600;
+}

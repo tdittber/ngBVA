@@ -42,6 +42,8 @@ services:
       Service__Url: http://service:8080/
       # Adressen, über die die Oberfläche aufgerufen werden darf. Ändert sich die IP-Adresse des Rechners, hier anpassen.
       AllowedHosts: localhost;127.0.0.1;${NGBVA_WEB_HOST:-192.168.178.22}
+      # Text in der Titelzeile, um mehrere Instanzen zu unterscheiden, z.B. TEST. Leer = keine Anzeige.
+      Instanz: ${NGBVA_INSTANZ:-}
     ports:
       - "8086:8080"
     depends_on:
