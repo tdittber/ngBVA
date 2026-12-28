@@ -1,0 +1,63 @@
+@inject ServiceClient Client
+@inject Sitzung Sitzung
+
+<PflegeDialog Titel="@Titel" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    @if (Satz is null)
+    {
+        <label class="es-field">
+            <span class="es-label">Datei</span>
+            <InputFile class="es-input app-datei" name="datei" accept="@(Art == DokumentArt.Pdf ? ".pdf,application/pdf" : "image/jpeg,image/png,image/webp")" OnChange="DateiGewaehlt" />
+            <span class="es-hint">@(Art == DokumentArt.Pdf ? "PDF" : "JPG, PNG oder WebP"), höchstens @DokumentGrenzen.MaxMegabyte MB.</span>
+        </label>
+    }
+    <label class="es-field"><span class="es-label">Name</span><input class="es-input" name="name" required @bind="_name" /></label>
+</PflegeDialog>
+
+@code {
+    private string _name = "";
+    private IBrowserFile? _datei;
+
+    [Parameter, EditorRequired] public int TeilId { get; set; }
+    [Parameter, EditorRequired] public DokumentArt Art { get; set; }
+    [Parameter] public DokumentZeile? Satz { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    private string Titel => (Art == DokumentArt.Pdf ? "Dokument " : "Bild ") + (Satz is null ? "hinzufügen" : "umbenennen");
+
+    protected override void OnInitialized() => _name = Satz?.Name ?? "";
+
+    private void DateiGewaehlt(InputFileChangeEventArgs e)
+    {
+        // Ein selbst eingegebener Name bleibt stehen, der Vorschlag der vorigen Datei nicht.
+        if (string.IsNullOrWhiteSpace(_name) || _name == Vorschlag(_datei))
+            _name = Vorschlag(e.File);
+        _datei = e.File;
+    }
+
+    private static string Vorschlag(IBrowserFile? datei) => Path.GetFileNameWithoutExtension(datei?.Name) ?? "";
+
+    private async Task SpeichernAsync()
+    {
+        if (Satz is not null)
+        {
+            await Client.AendernAsync($"api/dokumente/{Satz.Id}", new DokumentAenderung(_name));
+            return;
+        }
+        if (_datei is null)
+            throw new ServiceFehler("Bitte eine Datei wählen.");
+        if (_datei.Size > DokumentGrenzen.MaxBytes)
+            throw new ServiceFehler($"Die Datei ist größer als {DokumentGrenzen.MaxMegabyte} MB.");
+        using var inhalt = new MemoryStream();
+        try
+        {
+            await using var quelle = _datei.OpenReadStream(DokumentGrenzen.MaxBytes);
+            await quelle.CopyToAsync(inhalt);
+        }
+        catch (Exception e) when (e is IOException or JSException or TimeoutException)
+        {
+            throw new ServiceFehler("Die Datei konnte nicht gelesen werden. Bitte erneut wählen.");
+        }
+        var benutzer = Sitzung.Benutzer.Length > 0 ? $"&benutzer={Uri.EscapeDataString(Sitzung.Benutzer)}" : null;
+        await Client.HochladenAsync($"api/teile/{TeilId}/dokumente?art={Art}&name={Uri.EscapeDataString(_name)}{benutzer}", inhalt.ToArray());
+    }
+}

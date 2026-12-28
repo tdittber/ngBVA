@@ -12,4 +12,9 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\ngBVA.Vertraege\ngBVA.Vertraege.csproj" />
+    <Using Include="ngBVA.Vertraege" />
+  </ItemGroup>
+
 </Project>

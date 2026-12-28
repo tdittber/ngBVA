@@ -22,6 +22,101 @@ namespace ngBVA.Daten.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.DokArt", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("AktivKz")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Bezeichnung")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IstBild")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Bezeichnung")
+                        .IsUnique();
+
+                    b.ToTable("dokArt");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            AktivKz = true,
+                            Bezeichnung = "Datenblatt",
+                            IstBild = false
+                        },
+                        new
+                        {
+                            Id = 2,
+                            AktivKz = true,
+                            Bezeichnung = "Bild",
+                            IstBild = true
+                        });
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.DokDok2Tab", b =>
+                {
+                    b.Property<int>("DokumentId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("KlasseId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("KlasseKey")
+                        .HasColumnType("integer");
+
+                    b.HasKey("DokumentId", "KlasseId", "KlasseKey");
+
+                    b.HasIndex("KlasseId", "KlasseKey");
+
+                    b.ToTable("dokDok2Tab");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.DokDokument", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("AktivKz")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("ArtId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Benutzer")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Bezeichnung")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("DokPfad")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("Zeitstempel")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ArtId");
+
+                    b.ToTable("dokDokument");
+                });
+
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiBuchung", b =>
                 {
                     b.Property<int>("Id")
@@ -65,6 +160,55 @@ namespace ngBVA.Daten.Migrations
                         {
                             t.HasCheckConstraint("CK_teiBuchung_Menge", "\"Menge\" > 0");
                         });
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiEinheit", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Bezeichnung")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("Faktor")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("KatalogId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("KatalogId", "Bezeichnung")
+                        .IsUnique();
+
+                    b.ToTable("teiEinheit", t =>
+                        {
+                            t.HasCheckConstraint("CK_teiEinheit_Faktor", "\"Faktor\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiEinheitKatalog", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("AktivKz")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Bezeichnung")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("teiEinheitKatalog");
                 });
 
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiFamilie", b =>
@@ -198,10 +342,13 @@ namespace ngBVA.Daten.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<string>("Einheit")
-                        .HasColumnType("text");
+                    b.Property<int?>("EinheitKatalogId")
+                        .HasColumnType("integer");
 
                     b.Property<int?>("KatalogId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("StandardEinheitId")
                         .HasColumnType("integer");
 
                     b.Property<int>("Typ")
@@ -209,11 +356,17 @@ namespace ngBVA.Daten.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("EinheitKatalogId");
+
                     b.HasIndex("KatalogId");
+
+                    b.HasIndex("StandardEinheitId");
 
                     b.ToTable("teiMerkmal", t =>
                         {
-                            t.HasCheckConstraint("CK_teiMerkmal_Typ", "(\"Typ\" = 1 AND \"KatalogId\" IS NULL) OR (\"Typ\" = 2 AND \"KatalogId\" IS NOT NULL AND \"Einheit\" IS NULL)");
+                            t.HasCheckConstraint("CK_teiMerkmal_StandardEinheit", "\"StandardEinheitId\" IS NULL OR \"EinheitKatalogId\" IS NOT NULL");
+
+                            t.HasCheckConstraint("CK_teiMerkmal_Typ", "(\"Typ\" = 1 AND \"KatalogId\" IS NULL) OR (\"Typ\" = 2 AND \"KatalogId\" IS NOT NULL AND \"EinheitKatalogId\" IS NULL)");
                         });
                 });
 
@@ -362,6 +515,9 @@ namespace ngBVA.Daten.Migrations
                     b.Property<int>("MerkmalId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("EinheitId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("MerkmalWertId")
                         .HasColumnType("integer");
 
@@ -373,14 +529,40 @@ namespace ngBVA.Daten.Migrations
 
                     b.HasKey("TeilId", "MerkmalId");
 
+                    b.HasIndex("EinheitId");
+
                     b.HasIndex("MerkmalId");
 
                     b.HasIndex("MerkmalWertId");
 
                     b.ToTable("teiTeilMerkmal", t =>
                         {
+                            t.HasCheckConstraint("CK_teiTeilMerkmal_Einheit", "\"EinheitId\" IS NULL OR \"WertZahl\" IS NOT NULL");
+
                             t.HasCheckConstraint("CK_teiTeilMerkmal_GenauEinWert", "num_nonnulls(\"WertZahl\", \"WertText\", \"MerkmalWertId\") = 1");
                         });
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.DokDok2Tab", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.DokDokument", "Dokument")
+                        .WithMany("Zuordnungen")
+                        .HasForeignKey("DokumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Dokument");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.DokDokument", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.DokArt", "Art")
+                        .WithMany()
+                        .HasForeignKey("ArtId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Art");
                 });
 
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiBuchung", b =>
@@ -400,6 +582,17 @@ namespace ngBVA.Daten.Migrations
                     b.Navigation("Lagerort");
 
                     b.Navigation("Teil");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiEinheit", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.TeiEinheitKatalog", "Katalog")
+                        .WithMany("Einheiten")
+                        .HasForeignKey("KatalogId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Katalog");
                 });
 
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiFamilie", b =>
@@ -452,12 +645,26 @@ namespace ngBVA.Daten.Migrations
 
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiMerkmal", b =>
                 {
+                    b.HasOne("ngBVA.Daten.Entitaeten.TeiEinheitKatalog", "EinheitKatalog")
+                        .WithMany()
+                        .HasForeignKey("EinheitKatalogId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ngBVA.Daten.Entitaeten.TeiMerkmalKatalog", "Katalog")
                         .WithMany()
                         .HasForeignKey("KatalogId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("ngBVA.Daten.Entitaeten.TeiEinheit", "StandardEinheit")
+                        .WithMany()
+                        .HasForeignKey("StandardEinheitId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("EinheitKatalog");
+
                     b.Navigation("Katalog");
+
+                    b.Navigation("StandardEinheit");
                 });
 
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiMerkmalWert", b =>
@@ -503,6 +710,11 @@ namespace ngBVA.Daten.Migrations
 
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiTeilMerkmal", b =>
                 {
+                    b.HasOne("ngBVA.Daten.Entitaeten.TeiEinheit", "Einheit")
+                        .WithMany()
+                        .HasForeignKey("EinheitId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ngBVA.Daten.Entitaeten.TeiMerkmal", "Merkmal")
                         .WithMany()
                         .HasForeignKey("MerkmalId")
@@ -520,11 +732,23 @@ namespace ngBVA.Daten.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("Einheit");
+
                     b.Navigation("Merkmal");
 
                     b.Navigation("MerkmalWert");
 
                     b.Navigation("Teil");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.DokDokument", b =>
+                {
+                    b.Navigation("Zuordnungen");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiEinheitKatalog", b =>
+                {
+                    b.Navigation("Einheiten");
                 });
 
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiFamilie", b =>

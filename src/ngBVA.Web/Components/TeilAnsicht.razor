@@ -1,0 +1,239 @@
+@* Lagerorte, Bestelloptionen, Stücklisten und Dokumente zum gewählten Teil. *@
+@inject ServiceClient Client
+
+<section class="app-detail" aria-label="Details zu @Detail.Teil.Bezeichnung">
+    <div class="app-detail-kopf">
+        @if (_bild is not null)
+        {
+            <a class="app-hauptbild" href="@Adresse(_bild)" target="_blank" title="Bild in voller Größe öffnen"><img src="@Adresse(_bild)" alt="@_bild.Name" /></a>
+        }
+        <h2 class="es-section-title">@Detail.Teil.Bezeichnung</h2>
+    </div>
+    <div class="app-detail-karten">
+        <section class="es-card" data-bereich="lagerorte">
+            <h3 class="es-card-title">Lagerorte</h3>
+            <div class="app-kartenaktionen">
+                <button type="button" class="es-button es-button-compact" data-aktion="buchen" disabled="@(!Detail.Teil.AktivKz)" @onclick="() => _buchen = true">Buchen</button>
+            </div>
+            @if (Detail.Bestaende.Count == 0)
+            {
+                <div class="es-hint">Noch keinem Lagerort zugewiesen.</div>
+            }
+            else
+            {
+                <table class="es-table">
+                    <thead><tr><th>Lagerort</th><th class="es-number">Bestand</th></tr></thead>
+                    <tbody>
+                        @foreach (var zeile in Detail.Bestaende)
+                        {
+                            <tr class="@(zeile.LagerortId == _lagerortId ? "app-gewaehlt" : null)" tabindex="0" aria-current="@(zeile.LagerortId == _lagerortId ? "true" : null)"
+                                @onclick="() => Umschalten(zeile.LagerortId)" @onkeydown="e => Taste(e, () => Umschalten(zeile.LagerortId))"><td>@zeile.Lagerort</td><td class="es-number">@ZahlEingabe.Anzeigen(zeile.Menge)</td></tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+        <section class="es-card" data-bereich="bestellung">
+            <h3 class="es-card-title">Bestellung</h3>
+            <div class="app-kartenaktionen">
+                <button type="button" class="es-button es-button-compact" data-aktion="option-neu" @onclick="() => _optionDialog = Pflege.Neu">Neu</button>
+                <button type="button" class="es-button es-button-compact" data-aktion="option-aendern" disabled="@(_option is null)" @onclick="() => _optionDialog = Pflege.Aendern">Ändern</button>
+                <button type="button" class="es-button es-button-compact" data-aktion="option-entfernen" disabled="@(_option is null)" @onclick="() => _optionDialog = Pflege.Entfernen">Entfernen</button>
+            </div>
+            @if (Detail.Lieferanten.Count == 0)
+            {
+                <div class="es-hint">Noch keine Bestelloption hinterlegt.</div>
+            }
+            else
+            {
+                <table class="es-table">
+                    <thead><tr><th>Lieferant</th><th>Artikelnr</th><th class="es-number">Einzelpreis</th></tr></thead>
+                    <tbody>
+                        @foreach (var zeile in Detail.Lieferanten)
+                        {
+                            <tr class="@(zeile == _option ? "app-gewaehlt" : null)" tabindex="0" aria-current="@(zeile == _option ? "true" : null)"
+                                @onclick="() => OptionUmschalten(zeile)" @onkeydown="e => Taste(e, () => OptionUmschalten(zeile))"><td>@zeile.Lieferant</td><td>@zeile.Artikelnummer</td><td class="es-number">@zeile.Einzelpreis.ToString("N2") €</td></tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+        <section class="es-card" data-bereich="stuecklisten">
+            <h3 class="es-card-title">Stücklisten</h3>
+            <div class="app-kartenaktionen">
+                <button type="button" class="es-button es-button-compact" data-aktion="zuordnung-neu" @onclick="() => _zuordnungDialog = Pflege.Neu">Neu</button>
+                <button type="button" class="es-button es-button-compact" data-aktion="zuordnung-aendern" disabled="@(_zuordnung is null)" @onclick="() => _zuordnungDialog = Pflege.Aendern">Ändern</button>
+                <button type="button" class="es-button es-button-compact" data-aktion="zuordnung-entfernen" disabled="@(_zuordnung is null)" @onclick="() => _zuordnungDialog = Pflege.Entfernen">Entfernen</button>
+            </div>
+            @if (Detail.Stuecklisten.Count == 0)
+            {
+                <div class="es-hint">In keiner Stückliste enthalten.</div>
+            }
+            else
+            {
+                <table class="es-table">
+                    <thead><tr><th>Stückliste</th><th>Position</th><th class="es-number">Menge</th></tr></thead>
+                    <tbody>
+                        @foreach (var zeile in Detail.Stuecklisten)
+                        {
+                            <tr class="@(zeile == _zuordnung ? "app-gewaehlt" : null)" tabindex="0" aria-current="@(zeile == _zuordnung ? "true" : null)"
+                                @onclick="() => ZuordnungUmschalten(zeile)" @onkeydown="e => Taste(e, () => ZuordnungUmschalten(zeile))"><td>@zeile.Stueckliste</td><td>@zeile.Position</td><td class="es-number">@ZahlEingabe.Anzeigen(zeile.Menge)</td></tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+        <section class="es-card" data-bereich="dokumente">
+            <h3 class="es-card-title">Dokumente/Bilder</h3>
+            <div class="es-segmented app-links app-umschalter" role="group" aria-label="Bilder oder Dokumente anzeigen">
+                <button type="button" name="bilder" aria-pressed="@Gedrueckt(DokumentArt.Bild)" @onclick="() => ArtWaehlen(DokumentArt.Bild)">Bilder (@Anzahl(DokumentArt.Bild))</button>
+                <button type="button" name="pdfs" aria-pressed="@Gedrueckt(DokumentArt.Pdf)" @onclick="() => ArtWaehlen(DokumentArt.Pdf)">Dokumente (@Anzahl(DokumentArt.Pdf))</button>
+            </div>
+            <div class="app-kartenaktionen">
+                <button type="button" class="es-button es-button-compact" data-aktion="dokument-neu" @onclick="() => _dokumentDialog = Pflege.Neu">Neu</button>
+                <button type="button" class="es-button es-button-compact" data-aktion="dokument-aendern" disabled="@(_dokument is null)" @onclick="() => _dokumentDialog = Pflege.Aendern">Ändern</button>
+                <button type="button" class="es-button es-button-compact" data-aktion="dokument-entfernen" disabled="@(_dokument is null)" @onclick="() => _dokumentDialog = Pflege.Entfernen">Entfernen</button>
+            </div>
+            @if (Anzahl(_art) == 0)
+            {
+                <div class="es-hint">@(_art == DokumentArt.Bild ? "Noch keine Bilder vorhanden." : "Noch keine Dokumente vorhanden.")</div>
+            }
+            else
+            {
+                <table class="es-table">
+                    <tbody>
+                        @foreach (var zeile in Detail.Dokumente.Where(d => d.Art == _art))
+                        {
+                            <tr @key="zeile.Id" class="@(zeile == _dokument ? "app-gewaehlt" : null)" tabindex="0" aria-current="@(zeile == _dokument ? "true" : null)"
+                                @onclick="() => DokumentUmschalten(zeile)" @onkeydown="e => Taste(e, () => DokumentUmschalten(zeile))">
+                                @if (zeile.Art == DokumentArt.Bild)
+                                {
+                                    <td class="app-vorschau"><img src="@Adresse(zeile)" alt="" loading="lazy" /></td>
+                                    <td>@zeile.Name</td>
+                                }
+                                else
+                                {
+                                    <td><a href="@Adresse(zeile)" target="_blank" title="PDF öffnen" @onclick:stopPropagation @onkeydown:stopPropagation>@zeile.Name</a></td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+    </div>
+</section>
+@if (_buchen)
+{
+    <BuchungDialog Detail="Detail" LagerortId="_lagerortId" Geschlossen="GeschlossenAsync" />
+}
+@if (_optionDialog is Pflege.Neu or Pflege.Aendern)
+{
+    <BestelloptionDialog TeilId="Detail.Teil.Id" Satz="@(_optionDialog == Pflege.Aendern ? _option : null)" Geschlossen="GeschlossenAsync" />
+}
+else if (_optionDialog == Pflege.Entfernen && _option is not null)
+{
+    <PflegeDialog Titel="Bestelloption entfernen" SpeichernText="Entfernen" Speichern="OptionEntfernenAsync" Geschlossen="GeschlossenAsync">
+        <div>Soll die Bestelloption @string.Join(", ", new[] { _option.Lieferant, _option.Artikelnummer }.OfType<string>()) entfernt werden?</div>
+    </PflegeDialog>
+}
+@if (_zuordnungDialog is Pflege.Neu or Pflege.Aendern)
+{
+    <ZuordnungDialog TeilId="Detail.Teil.Id" Satz="@(_zuordnungDialog == Pflege.Aendern ? _zuordnung : null)" Geschlossen="GeschlossenAsync" />
+}
+else if (_zuordnungDialog == Pflege.Entfernen && _zuordnung is not null)
+{
+    <PflegeDialog Titel="Zuordnung entfernen" SpeichernText="Entfernen" Speichern="ZuordnungEntfernenAsync" Geschlossen="GeschlossenAsync">
+        <div>Soll @Detail.Teil.Bezeichnung@(_zuordnung.Position is { } position ? $" (Position {position})" : null) aus der Stückliste @_zuordnung.Stueckliste entfernt werden?</div>
+    </PflegeDialog>
+}
+@if (_dokumentDialog is Pflege.Neu or Pflege.Aendern)
+{
+    <DokumentDialog TeilId="Detail.Teil.Id" Art="_art" Satz="@(_dokumentDialog == Pflege.Aendern ? _dokument : null)" Geschlossen="GeschlossenAsync" />
+}
+else if (_dokumentDialog == Pflege.Entfernen && _dokument is not null)
+{
+    <PflegeDialog Titel="@(_art == DokumentArt.Bild ? "Bild entfernen" : "Dokument entfernen")" SpeichernText="Entfernen" Speichern="DokumentEntfernenAsync" Geschlossen="GeschlossenAsync">
+        <div>Soll „@_dokument.Name“ entfernt werden?</div>
+    </PflegeDialog>
+}
+
+@code {
+    private enum Pflege { Neu, Aendern, Entfernen }
+
+    private Pflege? _optionDialog;
+    private TeilLieferantZeile? _option;
+    private Pflege? _zuordnungDialog;
+    private TeilStuecklisteZeile? _zuordnung;
+    private DokumentArt _art = DokumentArt.Bild;
+    private Pflege? _dokumentDialog;
+    private DokumentZeile? _dokument;
+    private DokumentZeile? _bild;
+    private int? _lagerortId;
+    private bool _buchen;
+
+    [Parameter, EditorRequired] public TeilDetail Detail { get; set; } = null!;
+    /// <summary>Ein Dialog wurde geschlossen, Bestand, Bestelloptionen, Stücklisten oder Dokumente können sich geändert haben.</summary>
+    [Parameter] public EventCallback Geaendert { get; set; }
+
+    protected override void OnInitialized()
+    {
+        if (Anzahl(DokumentArt.Bild) == 0 && Anzahl(DokumentArt.Pdf) > 0)
+            _art = DokumentArt.Pdf;
+    }
+
+    private int Anzahl(DokumentArt art) => Detail.Dokumente.Count(d => d.Art == art);
+
+    private string Gedrueckt(DokumentArt art) => art == _art ? "true" : "false";
+
+    private static string Adresse(DokumentZeile dokument) => $"dokumente/{dokument.Id}";
+
+    private void ArtWaehlen(DokumentArt art)
+    {
+        if (art != _art)
+            (_art, _dokument) = (art, null);
+    }
+
+    // Ein angeklicktes Bild wird neben der Bezeichnung groß gezeigt und bleibt dort, bis ein anderes gewählt wird.
+    private void DokumentUmschalten(DokumentZeile zeile)
+    {
+        _dokument = zeile == _dokument ? null : zeile;
+        if (zeile.Art == DokumentArt.Bild)
+            _bild = zeile;
+    }
+
+    private Task DokumentEntfernenAsync() => Client.LoeschenAsync($"api/dokumente/{_dokument!.Id}");
+
+    protected override void OnParametersSet()
+    {
+        if (!Detail.Bestaende.Exists(b => b.LagerortId == _lagerortId))
+            _lagerortId = null;
+        // Nach dem Ändern ist es ein neuer Datensatz mit derselben Id.
+        _option = Detail.Lieferanten.Find(l => l.Id == _option?.Id);
+        _zuordnung = Detail.Stuecklisten.Find(s => s.Id == _zuordnung?.Id);
+        _dokument = Detail.Dokumente.Find(d => d.Id == _dokument?.Id);
+        _bild = Detail.Dokumente.Find(d => d.Id == _bild?.Id) ?? Detail.Dokumente.Find(d => d.Art == DokumentArt.Bild);
+    }
+
+    private void Umschalten(int lagerortId) => _lagerortId = lagerortId == _lagerortId ? null : lagerortId;
+
+    private void OptionUmschalten(TeilLieferantZeile zeile) => _option = zeile == _option ? null : zeile;
+
+    private Task OptionEntfernenAsync() => Client.LoeschenAsync($"api/teile/{Detail.Teil.Id}/lieferanten/{_option!.Id}");
+
+    private void ZuordnungUmschalten(TeilStuecklisteZeile zeile) => _zuordnung = zeile == _zuordnung ? null : zeile;
+
+    private Task ZuordnungEntfernenAsync() => Client.LoeschenAsync($"api/stuecklisten/{_zuordnung!.StuecklisteId}/positionen/{_zuordnung.Id}");
+
+    private static void Taste(KeyboardEventArgs e, Action umschalten)
+    {
+        if (e.Key == "Enter")
+            umschalten();
+    }
+
+    private Task GeschlossenAsync()
+    {
+        (_buchen, _optionDialog, _zuordnungDialog, _dokumentDialog) = (false, null, null, null);
+        return Geaendert.InvokeAsync();
+    }
+}

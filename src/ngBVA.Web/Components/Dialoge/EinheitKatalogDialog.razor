@@ -1,0 +1,121 @@
+@inject ServiceClient Client
+
+<PflegeDialog @ref="_dialog" Titel="@(Satz is null ? "Einheiten-Katalog anlegen" : "Einheiten-Katalog ändern")" Laden="LadenAsync" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <label class="es-field"><span class="es-label">Bezeichnung</span><input class="es-input" name="bezeichnung" placeholder="z.B. Kapazität" required autofocus @bind="_bezeichnung" /></label>
+    <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
+    <section class="app-abschnitt">
+        <h3 class="es-label">Einheiten</h3>
+        @if (_einheiten.Count == 0)
+        {
+            <div class="app-eingabezeile">
+                <label class="es-field"><span class="es-label">Basiseinheit</span><input class="es-input" name="basis" placeholder="z.B. F" @bind="_basis" @bind:event="oninput" /></label>
+                <button type="button" class="es-button" data-aktion="basis" disabled="@string.IsNullOrWhiteSpace(_basis)" @onclick="BasisUebernehmen">Übernehmen</button>
+                <button type="button" class="es-button" data-aktion="vorsaetze" disabled="@string.IsNullOrWhiteSpace(_basis)" @onclick="VorsaetzeErgaenzen">Mit Vorsätzen</button>
+            </div>
+            <div class="es-hint">„Übernehmen“ legt nur diese Einheit an, z.B. °C. „Mit Vorsätzen“ legt sie von p (Piko) bis M (Mega) an, z.B. pF, nF, µF, mF, F, kF und MF.</div>
+        }
+        else
+        {
+            <div class="es-table-frame">
+                <table class="es-table">
+                    <thead><tr><th>Einheit</th><th class="es-number">Faktor zur Basiseinheit</th><th class="app-aktion"></th></tr></thead>
+                    <tbody>
+                        @foreach (var einheit in _einheiten.OrderBy(e => e.Faktor))
+                        {
+                            <tr>
+                                <td>@einheit.Bezeichnung</td><td class="es-number">@ZahlEingabe.Anzeigen(einheit.Faktor)</td>
+                                <td class="app-aktion"><button type="button" class="es-button es-button-compact" data-aktion="einheit-weg" @onclick="() => _einheiten.Remove(einheit)">Entfernen</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        <div class="app-eingabezeile">
+            <label class="es-field"><span class="es-label">Weitere Einheit</span><input class="es-input" name="neue-einheit" @bind="_neueEinheit" @bind:event="oninput" /></label>
+            <label class="es-field"><span class="es-label">Faktor</span><input class="es-input" name="faktor" inputmode="decimal" placeholder="z.B. 0,001" @bind="_faktor" @bind:event="oninput" /></label>
+            <button type="button" class="es-button" data-aktion="einheit-hinzu" @onclick="() => _dialog.AusfuehrenAsync(HinzufuegenAsync)">Hinzufügen</button>
+        </div>
+        <div class="es-hint">Die Basiseinheit hat den Faktor 1. Mit den Faktoren findet die Suche auch Teile in anderen Einheiten.</div>
+    </section>
+</PflegeDialog>
+
+@code {
+    // µ als Mikrozeichen (U+00B5), wie es die deutsche Tastatur erzeugt.
+    private static readonly (string Vorsatz, decimal Faktor)[] _vorsaetze =
+        [("p", 0.000000000001m), ("n", 0.000000001m), ("\u00B5", 0.000001m), ("m", 0.001m), ("", 1m), ("k", 1000m), ("M", 1000000m)];
+
+    private PflegeDialog _dialog = null!;
+    private int? _id;
+    private string _bezeichnung = "";
+    private bool _aktiv = true;
+    private string _basis = "";
+    private string _neueEinheit = "";
+    private string _faktor = "";
+
+    // Neue Einheiten haben noch die Id 0.
+    private List<EinheitDto> _einheiten = [];
+    private HashSet<int> _gespeichert = [];
+
+    [Parameter] public StammDto? Satz { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    private async Task LadenAsync()
+    {
+        if (Satz is null)
+            return;
+        (_id, _bezeichnung, _aktiv) = (Satz.Id, Satz.Bezeichnung, Satz.AktivKz);
+        _einheiten = await Client.HolenAsync<List<EinheitDto>>($"api/einheitkataloge/{_id}/einheiten");
+        _gespeichert = [.. _einheiten.Select(e => e.Id)];
+    }
+
+    private void BasisUebernehmen()
+    {
+        if (!string.IsNullOrWhiteSpace(_basis))
+            _einheiten.Add(new(0, _basis.Trim(), 1));
+        _basis = "";
+    }
+
+    private void VorsaetzeErgaenzen()
+    {
+        _einheiten.AddRange(_vorsaetze.Select(v => new EinheitDto(0, v.Vorsatz + _basis.Trim(), v.Faktor)));
+        _basis = "";
+    }
+
+    private Task HinzufuegenAsync()
+    {
+        var bezeichnung = _neueEinheit.Trim();
+        if (bezeichnung.Length == 0 && string.IsNullOrWhiteSpace(_faktor))
+            return Task.CompletedTask;
+        if (bezeichnung.Length == 0)
+            throw new ServiceFehler("Bitte eine Einheit eingeben.");
+        if (!ZahlEingabe.Lesen(_faktor, out var faktor) || faktor <= 0)
+            throw new ServiceFehler("Bitte einen Faktor größer als 0 eingeben.");
+        if (_einheiten.Exists(e => e.Bezeichnung == bezeichnung))
+            throw new ServiceFehler($"Die Einheit {bezeichnung} ist bereits vorhanden.");
+        _einheiten.Add(new(0, bezeichnung, faktor));
+        (_neueEinheit, _faktor) = ("", "");
+        return Task.CompletedTask;
+    }
+
+    private async Task SpeichernAsync()
+    {
+        BasisUebernehmen();
+        await HinzufuegenAsync();
+
+        _id = await Client.SpeichernAsync("api/einheitkataloge", _id, new StammEingabe(_bezeichnung, _aktiv));
+        foreach (var einheitId in _gespeichert.Except(_einheiten.Select(e => e.Id)).ToList())
+        {
+            await Client.LoeschenAsync($"api/einheitkataloge/{_id}/einheiten/{einheitId}");
+            _gespeichert.Remove(einheitId);
+        }
+        for (var i = 0; i < _einheiten.Count; i++)
+        {
+            if (_einheiten[i] is not { Id: 0 } neu)
+                continue;
+            var einheitId = await Client.AnlegenAsync($"api/einheitkataloge/{_id}/einheiten", new EinheitEingabe(neu.Bezeichnung, neu.Faktor));
+            _einheiten[i] = neu with { Id = einheitId };
+            _gespeichert.Add(einheitId);
+        }
+    }
+}

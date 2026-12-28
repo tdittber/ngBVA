@@ -1,0 +1,70 @@
+@* Hauptnavigation als Register: Höchstens eine Gruppe ist offen. *@
+@implements IDisposable
+@inject NavigationManager Navigation
+
+<nav class="es-nav app-navigation" aria-label="Hauptnavigation">
+    @foreach (var gruppe in _gruppen)
+    {
+        var offen = gruppe == _offen;
+        <section class="app-register @(offen ? "app-offen" : null)">
+            <button type="button" class="app-register-kopf" aria-expanded="@(offen ? "true" : "false")" aria-controls="@($"register-{gruppe.Id}")" @onclick="() => _offen = offen ? null : gruppe">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="@gruppe.Symbol" /></svg>
+                <span>@gruppe.Titel</span>
+                <svg class="app-register-pfeil" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </button>
+            <div class="app-register-inhalt" id="@($"register-{gruppe.Id}")">
+                <div>
+                    @foreach (var seite in gruppe.Seiten)
+                    {
+                        <NavLink href="@seite.Adresse" Match="@(seite.Adresse == "" ? NavLinkMatch.All : NavLinkMatch.Prefix)">@seite.Titel</NavLink>
+                    }
+                </div>
+            </div>
+        </section>
+    }
+</nav>
+
+@code {
+    private record Seite(string Adresse, string Titel);
+    private record Gruppe(string Id, string Titel, string Symbol, Seite[] Seiten);
+
+    private static readonly Gruppe[] _gruppen =
+    [
+        new("teile", "Teile", "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9",
+            [new("", "Teile")]),
+        new("auftrag", "Auftrag", "M6 5h12v16H6zM9 3h6v4H9zM9 12h6M9 16h4",
+            [new("auftraege", "Aufträge")]),
+        new("stammdaten", "Stammdaten", "M4 6c0-4 16-4 16 0s-16 4-16 0v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0",
+        [
+            new("stammdaten/familien", "Teile-Familien"),
+            new("stammdaten/merkmale", "Merkmale"),
+            new("stammdaten/kataloge", "Merkmal-Kataloge"),
+            new("stammdaten/einheiten", "Einheiten-Kataloge"),
+            new("stammdaten/lagerorte", "Lagerorte"),
+            new("stammdaten/stuecklisten", "Stücklisten"),
+            new("stammdaten/lieferanten", "Lieferanten"),
+        ]),
+    ];
+
+    private Gruppe? _offen;
+
+    protected override void OnInitialized()
+    {
+        _offen = AktuelleGruppe();
+        Navigation.LocationChanged += SeiteGewechselt;
+    }
+
+    private void SeiteGewechselt(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(() =>
+    {
+        _offen = AktuelleGruppe() ?? _offen;
+        StateHasChanged();
+    });
+
+    private Gruppe? AktuelleGruppe()
+    {
+        var adresse = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/');
+        return Array.Find(_gruppen, g => Array.Exists(g.Seiten, s => s.Adresse.Equals(adresse, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    public void Dispose() => Navigation.LocationChanged -= SeiteGewechselt;
+}

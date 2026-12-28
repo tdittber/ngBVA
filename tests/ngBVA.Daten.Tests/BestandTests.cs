@@ -155,44 +155,14 @@ public class BestandTests(Datenbank datenbank)
     }
 
     [Fact]
-    public async Task Buchung_kann_geloescht_werden()
+    public async Task Buchung_kann_nicht_geloescht_werden()
     {
         var (db, teil, a, _) = await AufbauAsync();
-        var dienst = new BuchungDienst(db);
-        await dienst.BuchenAsync(teil.Id, a.Id, Buchungsart.Zugang, 5, "test");
-        var id = await db.Buchungen.Where(x => x.TeilId == teil.Id).Select(x => x.Id).SingleAsync();
+        await new BuchungDienst(db).BuchenAsync(teil.Id, a.Id, Buchungsart.Zugang, 5, "test");
 
-        Assert.True(await dienst.LoeschenAsync(id));
+        db.Remove(await db.Buchungen.SingleAsync(x => x.TeilId == teil.Id));
 
-        Assert.Equal(0m, await db.GesamtbestandAsync(teil.Id));
-        Assert.False(await dienst.LoeschenAsync(id));
-    }
-
-    [Fact]
-    public async Task Zugang_kann_nicht_geloescht_werden_wenn_der_Bestand_negativ_wuerde()
-    {
-        var (db, teil, a, _) = await AufbauAsync();
-        var dienst = new BuchungDienst(db);
-        await dienst.BuchenAsync(teil.Id, a.Id, Buchungsart.Zugang, 5, "test");
-        await dienst.BuchenAsync(teil.Id, a.Id, Buchungsart.Abgang, 3, "test");
-        var zugang = await db.Buchungen.Where(x => x.TeilId == teil.Id && x.Menge == 5).Select(x => x.Id).SingleAsync();
-
-        await Assert.ThrowsAsync<RegelverletzungException>(() => dienst.LoeschenAsync(zugang));
-
-        Assert.Equal(2m, await db.GesamtbestandAsync(teil.Id));
-    }
-
-    [Fact]
-    public async Task Buchung_eines_inaktiven_Teils_kann_nicht_geloescht_werden()
-    {
-        var (db, teil, a, _) = await AufbauAsync();
-        var dienst = new BuchungDienst(db);
-        await dienst.BuchenAsync(teil.Id, a.Id, Buchungsart.Zugang, 5, "test");
-        await dienst.BuchenAsync(teil.Id, a.Id, Buchungsart.Abgang, 5, "test");
-        teil.AktivKz = false;
-        await db.SaveChangesAsync();
-        var abgang = await db.Buchungen.Where(x => x.TeilId == teil.Id && x.Buchungsart == Buchungsart.Abgang).Select(x => x.Id).SingleAsync();
-
-        await Assert.ThrowsAsync<RegelverletzungException>(() => dienst.LoeschenAsync(abgang));
+        await Assert.ThrowsAsync<RegelverletzungException>(() => db.SaveChangesAsync());
+        Assert.Equal(5m, await db.GesamtbestandAsync(teil.Id));
     }
 }

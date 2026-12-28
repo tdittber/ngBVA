@@ -1,0 +1,22 @@
+@inject ServiceClient Client
+
+<PflegeDialog Titel="@(Satz is null ? "Lagerort anlegen" : "Lagerort ändern")" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <label class="es-field"><span class="es-label">Bezeichnung</span><input class="es-input" name="bezeichnung" required autofocus @bind="_bezeichnung" /></label>
+    <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
+</PflegeDialog>
+
+@code {
+    private string _bezeichnung = "";
+    private bool _aktiv = true;
+
+    [Parameter] public StammDto? Satz { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    protected override void OnInitialized()
+    {
+        if (Satz is not null)
+            (_bezeichnung, _aktiv) = (Satz.Bezeichnung, Satz.AktivKz);
+    }
+
+    private Task SpeichernAsync() => Client.SpeichernAsync("api/lagerorte", Satz?.Id, new StammEingabe(_bezeichnung, _aktiv));
+}

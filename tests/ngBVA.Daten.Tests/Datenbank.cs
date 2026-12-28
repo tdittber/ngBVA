@@ -18,8 +18,12 @@ public class Datenbank : IAsyncLifetime
 
     public Task DisposeAsync() => _container.DisposeAsync().AsTask();
 
-    public BvaDbContext Neu() =>
-        new(new DbContextOptionsBuilder<BvaDbContext>().UseNpgsql(_container.GetConnectionString()).Options);
+    public BvaDbContext Neu(string? datenbank = null)
+    {
+        var verbindung = new Npgsql.NpgsqlConnectionStringBuilder(_container.GetConnectionString());
+        verbindung.Database = datenbank ?? verbindung.Database;
+        return new(new DbContextOptionsBuilder<BvaDbContext>().UseNpgsql(verbindung.ConnectionString).Options);
+    }
 }
 
 [CollectionDefinition("Datenbank")]
@@ -33,8 +37,14 @@ public static class Testdaten
     public static TeiFamilie Familie(TeiFamilie? parent = null) => new() { Bezeichnung = Name("Familie"), Parent = parent };
     public static TeiTeil Teil(TeiFamilie? familie = null) => new() { Bezeichnung = Name("Teil"), Familie = familie ?? Familie() };
     public static TeiLagerort Lagerort() => new() { Bezeichnung = Name("Lagerort") };
-    public static TeiMerkmal Variabel(string einheit = "µF") =>
-        new() { Bezeichnung = Name("Merkmal"), Typ = MerkmalTyp.Variabel, Einheit = einheit };
+    public static TeiMerkmal Variabel(TeiEinheitKatalog? einheiten = null) =>
+        new() { Bezeichnung = Name("Merkmal"), Typ = MerkmalTyp.Variabel, EinheitKatalog = einheiten };
+    public static TeiEinheitKatalog Farad()
+    {
+        var katalog = new TeiEinheitKatalog { Bezeichnung = Name("Kapazität") };
+        katalog.Einheiten.AddRange([new() { Bezeichnung = "nF", Faktor = 0.000000001m }, new() { Bezeichnung = "µF", Faktor = 0.000001m }]);
+        return katalog;
+    }
     public static TeiMerkmalKatalog Katalog(params string[] werte)
     {
         var katalog = new TeiMerkmalKatalog { Bezeichnung = Name("Katalog") };

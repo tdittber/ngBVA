@@ -1,0 +1,138 @@
+@inject ServiceClient Client
+
+<PflegeDialog @ref="_dialog" Breit Titel="@(Satz is null ? "Stückliste anlegen" : "Stückliste ändern")" Laden="LadenAsync" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <label class="es-field"><span class="es-label">Bezeichnung</span><input class="es-input" name="bezeichnung" required autofocus @bind="_bezeichnung" /></label>
+    <label class="es-field"><span class="es-label">Beschreibung</span><input class="es-input" name="beschreibung" @bind="_beschreibung" /></label>
+    <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
+
+    <section class="app-abschnitt">
+        <h3 class="es-label">Positionen</h3>
+        @if (_positionen.Count > 0)
+        {
+            <div class="es-table-frame">
+                <table class="es-table">
+                    <thead><tr><th>Position</th><th>Teil</th><th class="es-number">Menge</th><th class="app-aktion"></th></tr></thead>
+                    <tbody>
+                        @foreach (var pos in _positionen)
+                        {
+                            <tr>
+                                <td>@pos.Position</td><td>@pos.Teil</td><td class="es-number">@ZahlEingabe.Anzeigen(pos.Menge)</td>
+                                <td class="app-aktion"><button type="button" class="es-button es-button-compact" data-aktion="position-weg" @onclick="() => _positionen.Remove(pos)">Entfernen</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        <div class="app-eingabezeile">
+            <label class="es-field"><span class="es-label">Teil suchen</span><input class="es-input" type="search" name="teil-suche" autocomplete="off" value="@_suche" @oninput="SuchenAsync" /></label>
+            <label class="es-field"><span class="es-label">Menge</span><input class="es-input" type="number" name="menge" min="0" step="any" @bind="_menge" /></label>
+            <label class="es-field"><span class="es-label">Position</span><input class="es-input" name="position" placeholder="z.B. C1" @bind="_position" /></label>
+            <button type="button" class="es-button" data-aktion="position-hinzu" disabled="@(_teil is null)" @onclick="() => _dialog.AusfuehrenAsync(HinzufuegenAsync)">Hinzufügen</button>
+        </div>
+        @if (_treffer.Count > 0)
+        {
+            <div class="app-treffer">
+                @foreach (var teil in _treffer)
+                {
+                    <button type="button" class="es-button es-button-compact" data-aktion="teil-waehlen" @onclick="() => Waehlen(teil)">@teil.Bezeichnung <span class="es-hint">@teil.Beschreibung</span></button>
+                }
+            </div>
+        }
+        else if (_nichtsGefunden)
+        {
+            <div class="es-hint">Kein aktives Teil gefunden.</div>
+        }
+    </section>
+</PflegeDialog>
+
+@code {
+    private PflegeDialog _dialog = null!;
+    private int? _id;
+    private string _bezeichnung = "";
+    private string? _beschreibung;
+    private bool _aktiv = true;
+
+    // Neue Positionen haben noch die Id 0.
+    private List<PositionDto> _positionen = [];
+    private HashSet<int> _gespeichert = [];
+
+    private string _suche = "";
+    private int _suchNummer;
+    private bool _nichtsGefunden;
+    private List<TeilZeile> _treffer = [];
+    private TeilZeile? _teil;
+    private decimal _menge = 1;
+    private string? _position;
+
+    [Parameter] public StuecklisteDto? Satz { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    private async Task LadenAsync()
+    {
+        if (Satz is null)
+            return;
+        (_id, _bezeichnung, _beschreibung, _aktiv) = (Satz.Id, Satz.Bezeichnung, Satz.Beschreibung, Satz.AktivKz);
+        _positionen = await Client.HolenAsync<List<PositionDto>>($"api/stuecklisten/{_id}/positionen");
+        _gespeichert = [.. _positionen.Select(p => p.Id)];
+    }
+
+    private async Task SuchenAsync(ChangeEventArgs e)
+    {
+        _suche = e.Value?.ToString() ?? "";
+        (_teil, _treffer, _nichtsGefunden) = (null, [], false);
+        var nummer = ++_suchNummer;
+        if (string.IsNullOrWhiteSpace(_suche))
+            return;
+
+        // Kurz warten und veraltete Antworten verwerfen, damit nicht jeder Tastendruck eine Suche auslöst.
+        await Task.Delay(250);
+        if (nummer != _suchNummer)
+            return;
+        await _dialog.AusfuehrenAsync(async () =>
+        {
+            var seite = await Client.TeileSuchenAsync(new(_suche, SeitenGroesse: 20));
+            if (nummer == _suchNummer)
+                (_treffer, _nichtsGefunden) = (seite.Zeilen, seite.Zeilen.Count == 0);
+        });
+    }
+
+    private void Waehlen(TeilZeile teil)
+    {
+        _suchNummer++;
+        (_teil, _suche, _treffer) = (teil, teil.Bezeichnung, []);
+    }
+
+    private Task HinzufuegenAsync()
+    {
+        if (_teil is null)
+            return Task.CompletedTask;
+        if (_menge <= 0)
+            throw new ServiceFehler("Die Menge muss größer als 0 sein.");
+        _positionen.Add(new(0, _teil.Id, _teil.Bezeichnung, _menge, _position));
+        (_teil, _suche, _menge, _position) = (null, "", 1, null);
+        return Task.CompletedTask;
+    }
+
+    private async Task SpeichernAsync()
+    {
+        if (_teil is null && !string.IsNullOrWhiteSpace(_suche))
+            throw new ServiceFehler("Bitte das gesuchte Teil aus der Trefferliste wählen oder die Suche leeren.");
+        await HinzufuegenAsync();
+
+        _id = await Client.SpeichernAsync("api/stuecklisten", _id, new StuecklisteEingabe(_bezeichnung, _beschreibung, _aktiv));
+        foreach (var posId in _gespeichert.Except(_positionen.Select(p => p.Id)).ToList())
+        {
+            await Client.LoeschenAsync($"api/stuecklisten/{_id}/positionen/{posId}");
+            _gespeichert.Remove(posId);
+        }
+        for (var i = 0; i < _positionen.Count; i++)
+        {
+            if (_positionen[i] is not { Id: 0 } neu)
+                continue;
+            var posId = await Client.AnlegenAsync($"api/stuecklisten/{_id}/positionen", new PositionEingabe(neu.TeilId, neu.Menge, neu.Position));
+            _positionen[i] = neu with { Id = posId };
+            _gespeichert.Add(posId);
+        }
+    }
+}

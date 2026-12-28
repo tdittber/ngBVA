@@ -1,0 +1,102 @@
+@inject ServiceClient Client
+
+<PflegeDialog @ref="_dialog" Titel="@(Satz is null ? "Merkmal anlegen" : "Merkmal ändern")" Laden="LadenAsync" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <label class="es-field"><span class="es-label">Bezeichnung</span><input class="es-input" name="bezeichnung" required autofocus @bind="_bezeichnung" /></label>
+    <label class="es-field">
+        <span class="es-label">Typ</span>
+        <select class="es-input" name="typ" disabled="@(Satz is not null)" @bind="_typ">
+            <option value="@MerkmalTyp.Variabel">Variabel (Zahl oder Text)</option>
+            <option value="@MerkmalTyp.Attributiv">Attributiv (Wert aus Katalog)</option>
+        </select>
+    </label>
+    @if (_typ == MerkmalTyp.Variabel)
+    {
+        <label class="es-field">
+            <span class="es-label">Einheiten-Katalog</span>
+            <select class="es-input" name="einheiten" @bind="_einheitKatalogId" @bind:after="() => _dialog.AusfuehrenAsync(EinheitenLadenAsync)">
+                <option value="">Ohne Einheit</option>
+                @foreach (var katalog in _einheitKataloge)
+                {
+                    <option value="@katalog.Id">@katalog.Bezeichnung</option>
+                }
+            </select>
+            <span class="es-hint">Neue Kataloge legst du unter „Einheiten-Kataloge“ an.</span>
+        </label>
+        @if (_einheitKatalogId is not null)
+        {
+            <label class="es-field">
+                <span class="es-label">Standardeinheit</span>
+                <select class="es-input" name="standardeinheit" @bind="_standardEinheitId">
+                    <option value="">Keine</option>
+                    @foreach (var einheit in _einheiten)
+                    {
+                        <option value="@einheit.Id">@einheit.Bezeichnung</option>
+                    }
+                </select>
+                <span class="es-hint">Ist beim Teil vorausgewählt und kann dort geändert werden.</span>
+            </label>
+        }
+    }
+    else
+    {
+        <label class="es-field">
+            <span class="es-label">Katalog</span>
+            <select class="es-input" name="katalog" required disabled="@(Satz is not null)" @bind="_katalogId">
+                <option value="">Bitte wählen</option>
+                @foreach (var katalog in _kataloge)
+                {
+                    <option value="@katalog.Id">@katalog.Bezeichnung</option>
+                }
+            </select>
+        </label>
+    }
+    @if (Satz is not null)
+    {
+        <div class="es-hint">Typ und Katalog sind fest, weil Teile bereits passende Werte haben können.</div>
+    }
+    <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
+</PflegeDialog>
+
+@code {
+    private string _bezeichnung = "";
+    private MerkmalTyp _typ = MerkmalTyp.Variabel;
+    private PflegeDialog _dialog = null!;
+    private int? _einheitKatalogId;
+    private int? _standardEinheitId;
+    private List<EinheitDto> _einheiten = [];
+    private List<StammDto> _einheitKataloge = [];
+    private int? _katalogId;
+    private bool _aktiv = true;
+    private List<StammDto> _kataloge = [];
+
+    [Parameter] public MerkmalDto? Satz { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    private async Task LadenAsync()
+    {
+        if (Satz is not null)
+            (_bezeichnung, _typ, _einheitKatalogId, _standardEinheitId, _katalogId, _aktiv) = (Satz.Bezeichnung, Satz.Typ, Satz.EinheitKatalogId, Satz.StandardEinheitId, Satz.KatalogId, Satz.AktivKz);
+        _kataloge = (await Client.HolenAsync<List<StammDto>>("api/kataloge?auchInaktive=true")).FindAll(k => k.AktivKz || k.Id == _katalogId);
+        _einheitKataloge = (await Client.HolenAsync<List<StammDto>>("api/einheitkataloge?auchInaktive=true")).FindAll(k => k.AktivKz || k.Id == _einheitKatalogId);
+        await EinheitenLadenAsync();
+    }
+
+    private async Task EinheitenLadenAsync()
+    {
+        _einheiten = _einheitKatalogId is null ? [] : await Client.HolenAsync<List<EinheitDto>>($"api/einheitkataloge/{_einheitKatalogId}/einheiten");
+        if (!_einheiten.Exists(e => e.Id == _standardEinheitId))
+            _standardEinheitId = null;
+    }
+
+    private Task SpeichernAsync()
+    {
+        var variabel = _typ == MerkmalTyp.Variabel;
+        if (!variabel && _katalogId is null)
+            throw new ServiceFehler("Bitte einen Katalog wählen.");
+        var einheiten = variabel ? _einheitKatalogId : null;
+        var standard = variabel ? _standardEinheitId : null;
+        return Satz is null
+            ? Client.AnlegenAsync("api/merkmale", new MerkmalNeu(_bezeichnung, _typ, einheiten, variabel ? null : _katalogId, standard))
+            : Client.AendernAsync($"api/merkmale/{Satz.Id}", new MerkmalAenderung(_bezeichnung, einheiten, _aktiv, standard));
+    }
+}

@@ -1,6 +1,4 @@
-using ngBVA.Daten.Entitaeten;
-
-namespace ngBVA.Service;
+namespace ngBVA.Vertraege;
 
 // Bei Änderungen (PUT) gilt: AktivKz = null lässt das Kennzeichen unverändert.
 
@@ -10,11 +8,14 @@ public record StammDto(int Id, string Bezeichnung, bool AktivKz);
 public record FamilieEingabe(string Bezeichnung, int? ParentId = null, bool? AktivKz = null);
 public record FamilieDto(int Id, string Bezeichnung, int? ParentId, bool AktivKz);
 
-public record MerkmalNeu(string Bezeichnung, MerkmalTyp Typ, string? Einheit = null, int? KatalogId = null);
-/// <summary>Typ und Katalog sind fest, sonst passen vorhandene Werte nicht mehr zum Merkmal.</summary>
-public record MerkmalAenderung(string Bezeichnung, string? Einheit = null, bool? AktivKz = null);
-public record MerkmalDto(int Id, string Bezeichnung, MerkmalTyp Typ, string? Einheit, int? KatalogId, bool AktivKz);
-public record MerkmalwertEingabe(decimal? Zahl = null, string? Text = null, int? MerkmalWertId = null);
+public record MerkmalNeu(string Bezeichnung, MerkmalTyp Typ, int? EinheitKatalogId = null, int? KatalogId = null, int? StandardEinheitId = null);
+/// <summary>Typ und Katalog sind fest. Der Einheiten-Katalog lässt sich ändern, solange kein Teil einen Wert hat.</summary>
+public record MerkmalAenderung(string Bezeichnung, int? EinheitKatalogId = null, bool? AktivKz = null, int? StandardEinheitId = null);
+public record MerkmalDto(int Id, string Bezeichnung, MerkmalTyp Typ, int? EinheitKatalogId, int? KatalogId, bool AktivKz, int? StandardEinheitId);
+public record MerkmalwertEingabe(decimal? Zahl = null, string? Text = null, int? MerkmalWertId = null, int? EinheitId = null);
+
+public record EinheitEingabe(string Bezeichnung, decimal Faktor);
+public record EinheitDto(int Id, string Bezeichnung, decimal Faktor);
 
 public record KatalogwertEingabe(string Wert);
 public record KatalogwertDto(int Id, string Wert);

@@ -1,0 +1,24 @@
+@inject ServiceClient Client
+
+<PflegeDialog Titel="@(Satz is null ? "Lieferant anlegen" : "Lieferant ändern")" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <label class="es-field"><span class="es-label">Name</span><input class="es-input" name="bezeichnung" required autofocus @bind="_name" /></label>
+    <label class="es-field"><span class="es-label">Kontaktdaten</span><textarea class="es-input" name="kontaktdaten" rows="4" @bind="_kontaktdaten"></textarea></label>
+    <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
+</PflegeDialog>
+
+@code {
+    private string _name = "";
+    private string? _kontaktdaten;
+    private bool _aktiv = true;
+
+    [Parameter] public LieferantDto? Satz { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    protected override void OnInitialized()
+    {
+        if (Satz is not null)
+            (_name, _kontaktdaten, _aktiv) = (Satz.Name, Satz.Kontaktdaten, Satz.AktivKz);
+    }
+
+    private Task SpeichernAsync() => Client.SpeichernAsync("api/lieferanten", Satz?.Id, new LieferantEingabe(_name, _kontaktdaten, _aktiv));
+}

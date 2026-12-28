@@ -5,30 +5,6 @@ namespace ngBVA.Daten.Dienste;
 
 public class BuchungDienst(BvaDbContext db)
 {
-    /// <summary>Löscht eine Buchung, sofern der Bestand dadurch nicht negativ wird. False, wenn es sie nicht gibt.</summary>
-    public async Task<bool> LoeschenAsync(int buchungId, CancellationToken ct = default)
-    {
-        await using var transaktion = await db.Database.BeginTransactionAsync(ct);
-        var teilId = await db.Buchungen.Where(b => b.Id == buchungId).Select(b => (int?)b.TeilId).SingleOrDefaultAsync(ct);
-        if (teilId is null)
-            return false;
-
-        // Erst nach der Sperre laden, damit zwei gleichzeitige Löschungen sich nicht überholen.
-        await SperrenAsync(teilId.Value, ct);
-        var buchung = await db.Buchungen.SingleOrDefaultAsync(b => b.Id == buchungId, ct);
-        if (buchung is null)
-            return false;
-
-        await PruefenAsync(buchung.TeilId, [buchung.LagerortId], buchung.Menge, ct);
-        if (buchung.Buchungsart == Buchungsart.Zugang)
-            await BestandPruefenAsync(buchung.TeilId, buchung.LagerortId, buchung.Menge, ct);
-
-        db.Buchungen.Remove(buchung);
-        await db.SaveChangesAsync(ct);
-        await transaktion.CommitAsync(ct);
-        return true;
-    }
-
     /// <summary>Liefert die Id der neuen Buchung.</summary>
     public async Task<int> BuchenAsync(int teilId, int lagerortId, Buchungsart art, decimal menge, string benutzer,
         string? bemerkung = null, CancellationToken ct = default)

@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ngBVA.Daten\ngBVA.Daten.csproj" />
+    <Using Include="ngBVA.Vertraege" />
   </ItemGroup>
 
 </Project>

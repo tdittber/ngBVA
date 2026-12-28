@@ -1,0 +1,132 @@
+@* Filter für die Merkmale einer Teile-Familie. Mit @key je Familie verwenden, damit die Felder neu geladen werden. *@
+@inject ServiceClient Client
+
+@if (_fehler is not null)
+{
+    <div class="es-error-bar" role="alert">@_fehler <button type="button" class="es-button es-button-compact" @onclick="LadenAsync">Erneut versuchen</button></div>
+}
+else if (_felder is { Count: 0 })
+{
+    <div class="es-hint">Diese Teile-Familie hat keine Merkmale zum Filtern.</div>
+}
+else if (_felder is not null)
+{
+    <div class="app-filter" role="group" aria-label="Nach Merkmalen filtern">
+        @foreach (var feld in _felder)
+        {
+            var merkmal = feld.Merkmal;
+            <div class="es-field" @key="merkmal.Id">
+                <span class="es-label">@merkmal.Bezeichnung</span>
+                @if (merkmal.Typ == MerkmalTyp.Attributiv)
+                {
+                    <select class="es-input" name="filter-@merkmal.Id" aria-label="@merkmal.Bezeichnung" @bind="feld.WertId" @bind:after="MeldenAsync">
+                        <option value="">Alle</option>
+                        @foreach (var wert in feld.Werte)
+                        {
+                            <option value="@wert.Id">@wert.Wert</option>
+                        }
+                    </select>
+                }
+                else if (merkmal.EinheitKatalogId is not null)
+                {
+                    <span class="app-von-bis">
+                        <input class="es-input" name="von-@merkmal.Id" inputmode="decimal" placeholder="von" aria-label="@merkmal.Bezeichnung von" aria-invalid="@Ungueltig(feld.Von)" @bind="feld.Von" @bind:after="MeldenAsync" />
+                        <input class="es-input" name="bis-@merkmal.Id" inputmode="decimal" placeholder="bis" aria-label="@merkmal.Bezeichnung bis" aria-invalid="@Ungueltig(feld.Bis)" @bind="feld.Bis" @bind:after="MeldenAsync" />
+                        <select class="es-input" name="filter-einheit-@merkmal.Id" aria-label="Einheit für @merkmal.Bezeichnung" @bind="feld.EinheitId" @bind:after="MeldenAsync">
+                            @foreach (var einheit in feld.Einheiten)
+                            {
+                                <option value="@einheit.Id">@einheit.Bezeichnung</option>
+                            }
+                        </select>
+                    </span>
+                    @if (Ungueltig(feld.Von) is not null || Ungueltig(feld.Bis) is not null)
+                    {
+                        <span class="es-hint" role="alert">Keine gültige Zahl, die Angabe wird nicht berücksichtigt.</span>
+                    }
+                }
+                else
+                {
+                    <input class="es-input" name="filter-@merkmal.Id" placeholder="Zahl oder Text" aria-label="@merkmal.Bezeichnung" @bind="feld.Von" @bind:after="MeldenAsync" />
+                }
+            </div>
+        }
+        @if (_felder.Exists(f => f.Gesetzt))
+        {
+            <button type="button" class="es-button es-button-compact" data-aktion="filter-leeren" @onclick="LeerenAsync">Filter leeren</button>
+        }
+    </div>
+}
+
+@code {
+    private sealed class Filterfeld(MerkmalDto merkmal)
+    {
+        public MerkmalDto Merkmal { get; } = merkmal;
+        public string? Von { get; set; }
+        public string? Bis { get; set; }
+        public int? WertId { get; set; }
+        public int? EinheitId { get; set; }
+        public List<KatalogwertDto> Werte { get; set; } = [];
+        public List<EinheitDto> Einheiten { get; set; } = [];
+        public bool Gesetzt => WertId is not null || !string.IsNullOrWhiteSpace(Von) || !string.IsNullOrWhiteSpace(Bis);
+    }
+
+    private List<Filterfeld>? _felder;
+    private string? _fehler;
+
+    [Parameter, EditorRequired] public int FamilieId { get; set; }
+    [Parameter] public EventCallback<MerkmalFilter[]> Geaendert { get; set; }
+
+    protected override Task OnInitializedAsync() => LadenAsync();
+
+    private async Task LadenAsync()
+    {
+        try
+        {
+            var felder = new List<Filterfeld>();
+            foreach (var merkmal in await Client.HolenAsync<List<MerkmalDto>>($"api/familien/{FamilieId}/merkmale"))
+            {
+                var feld = new Filterfeld(merkmal);
+                if (merkmal.KatalogId is { } katalogId)
+                    feld.Werte = await Client.HolenAsync<List<KatalogwertDto>>($"api/kataloge/{katalogId}/werte");
+                if (merkmal.EinheitKatalogId is { } einheitKatalogId)
+                {
+                    feld.Einheiten = await Client.HolenAsync<List<EinheitDto>>($"api/einheitkataloge/{einheitKatalogId}/einheiten");
+                    feld.EinheitId = merkmal.StandardEinheitId ?? (feld.Einheiten.Find(e => e.Faktor == 1) ?? feld.Einheiten.FirstOrDefault())?.Id;
+                }
+                felder.Add(feld);
+            }
+            (_felder, _fehler) = (felder, null);
+        }
+        catch (ServiceFehler e)
+        {
+            _fehler = e.Message;
+        }
+    }
+
+    private Task MeldenAsync() => Geaendert.InvokeAsync([.. _felder!.Select(Filter).OfType<MerkmalFilter>()]);
+
+    private Task LeerenAsync()
+    {
+        foreach (var feld in _felder!)
+            (feld.Von, feld.Bis, feld.WertId) = (null, null, null);
+        return MeldenAsync();
+    }
+
+    private static MerkmalFilter? Filter(Filterfeld feld)
+    {
+        var id = feld.Merkmal.Id;
+        if (feld.Merkmal.Typ == MerkmalTyp.Attributiv)
+            return feld.WertId is { } wertId ? new(id, MerkmalWertIds: [wertId]) : null;
+        var (von, bis) = (Zahl(feld.Von), Zahl(feld.Bis));
+        if (feld.Merkmal.EinheitKatalogId is not null)
+            return von is null && bis is null ? null : new(id, von, bis, feld.EinheitId);
+        // Ohne Einheit kann beim Teil eine Zahl oder ein Text stehen.
+        if (string.IsNullOrWhiteSpace(feld.Von))
+            return null;
+        return von is null ? new(id, Text: feld.Von) : new(id, von, von);
+    }
+
+    private static decimal? Zahl(string? text) => ZahlEingabe.Lesen(text, out var zahl) ? zahl : null;
+
+    private static string? Ungueltig(string? text) => string.IsNullOrWhiteSpace(text) || Zahl(text) is not null ? null : "true";
+}

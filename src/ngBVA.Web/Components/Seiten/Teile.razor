@@ -1,0 +1,221 @@
+@page "/"
+@inject ServiceClient Client
+
+<PageTitle>Teile – ngBVA</PageTitle>
+<h1 class="es-section-title">Teile</h1>
+<div class="es-toolbar">
+    <input class="es-input app-suche" type="search" placeholder="Bezeichnung oder Beschreibung" aria-label="Teile durchsuchen" value="@_text" @oninput="TextAsync" />
+    <select class="es-input app-suche" aria-label="Teile-Familie" @bind="_familieId" @bind:after="FamilieGewechseltAsync">
+        <option value="">Alle Teile-Familien</option>
+        @foreach (var knoten in _familien)
+        {
+            <option value="@knoten.Familie.Id">@knoten.Eingerueckt</option>
+        }
+    </select>
+    <label class="es-check"><input type="checkbox" @bind="_auchInaktive" @bind:after="NeuSuchenAsync" /> Auch inaktive</label>
+    <button type="button" class="es-button es-button-compact app-rechts" data-aktion="neu" @onclick="() => Oeffnen(null)">Neues Teil</button>
+</div>
+@if (_familieId is { } familieId)
+{
+    <MerkmalFilterLeiste @key="@($"familie-{familieId}")" FamilieId="familieId" Geaendert="FilternAsync" />
+}
+@if (_fehler is not null)
+{
+    <div class="es-error-bar" role="alert">@_fehler <button type="button" class="es-button es-button-compact" @onclick="LadenAsync">Erneut versuchen</button></div>
+}
+@if (_ergebnis is { Zeilen.Count: 0 })
+{
+    <div class="es-info-bar">Keine Teile gefunden.</div>
+}
+else if (_ergebnis is not null)
+{
+    <div class="es-table-frame app-teile">
+        <table class="es-table">
+            <thead>
+                <tr>
+                    <th>Teil</th><th>Beschreibung</th><th>Teile-Familie</th><th class="es-number">Bestand</th>
+                    <th class="es-number">min. Bestand</th><th class="es-number">max. Bestand</th><th>Mangel</th>
+                    <th class="app-aktion"><span class="es-visually-hidden">Aktion</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var teil in _ergebnis.Zeilen)
+                {
+                    <tr class="@ZeilenKlasse(teil)" tabindex="0" aria-current="@(teil.Id == _gewaehltId ? "true" : null)"
+                        @onclick="() => WaehlenAsync(teil.Id)" @onkeydown="e => TasteAsync(e, teil.Id)" @ondblclick="() => Oeffnen(teil)"
+                        @onmouseenter="e => TippZeigenAsync(teil.Id, e)" @onmouseleave="TippVerbergen">
+                        <td>@teil.Bezeichnung</td><td>@teil.Beschreibung</td><td>@teil.Familie</td>
+                        <td class="es-number">@ZahlEingabe.Anzeigen(teil.Bestand)</td>
+                        <td class="es-number">@ZahlEingabe.Anzeigen(teil.MinBestand)</td>
+                        <td class="es-number">@ZahlEingabe.Anzeigen(teil.MaxBestand)</td>
+                        <td>@if (teil.Mangel) { <span class="es-badge es-badge-error">Ja</span> } else { <span>Nein</span> }</td>
+                        <td class="app-aktion"><button type="button" class="es-button es-button-compact" @onclick="() => Oeffnen(teil)">Bearbeiten</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <div class="es-toolbar">
+        <span class="es-hint">@_ergebnis.Gesamt @(_ergebnis.Gesamt == 1 ? "Teil" : "Teile")</span>
+        @if (_ergebnis.Gesamt > SeitenGroesse)
+        {
+            <button type="button" class="es-button es-button-compact app-rechts" disabled="@(_seite == 1)" @onclick="() => BlaetternAsync(-1)">Zurück</button>
+            <span>Seite @_seite von @Seiten</span>
+            <button type="button" class="es-button es-button-compact" disabled="@(_seite >= Seiten)" @onclick="() => BlaetternAsync(1)">Weiter</button>
+        }
+    </div>
+}
+@if (_detail is not null)
+{
+    <TeilAnsicht @key="@($"teil-{_detail.Teil.Id}")" Detail="_detail" Geaendert="GeschlossenAsync" />
+}
+@if (_tipp is not null)
+{
+    <MerkmalTipp Detail="_tipp" X="_tippX" Y="_tippY" />
+}
+@if (_offen)
+{
+    <TeilDialog Satz="_auswahl" Geschlossen="GeschlossenAsync" />
+}
+
+@code {
+    private const int SeitenGroesse = 100;
+
+    private List<FamilieKnoten> _familien = [];
+    private TeileSeite? _ergebnis;
+    private TeilZeile? _auswahl;
+    private string _text = "";
+    private int? _familieId;
+    private MerkmalFilter[] _filter = [];
+    private int? _gewaehltId;
+    private TeilDetail? _detail;
+    private TeilDetail? _tipp;
+    private int _tippX;
+    private int _tippY;
+    private int _tippNummer;
+    private bool _auchInaktive;
+    private int _seite = 1;
+    private int _suchNummer;
+    private string? _fehler;
+    private bool _offen;
+
+    private int Seiten => (_ergebnis!.Gesamt + SeitenGroesse - 1) / SeitenGroesse;
+
+    protected override Task OnInitializedAsync() => LadenAsync();
+
+    private async Task LadenAsync()
+    {
+        var nummer = ++_suchNummer;
+        try
+        {
+            var familien = FamilieBaum.Sortieren(await Client.HolenAsync<List<FamilieDto>>("api/familien"));
+            var ergebnis = await Client.TeileSuchenAsync(new(_text, _familieId, _filter, _auchInaktive, _seite, SeitenGroesse));
+            if (nummer != _suchNummer)
+                return;
+            (_familien, _ergebnis, _fehler) = (familien, ergebnis, null);
+            if (!ergebnis.Zeilen.Exists(t => t.Id == _gewaehltId))
+                (_gewaehltId, _detail) = (null, null);
+        }
+        catch (ServiceFehler e)
+        {
+            _fehler = e.Message;
+        }
+    }
+
+    private async Task TextAsync(ChangeEventArgs e)
+    {
+        _text = e.Value?.ToString() ?? "";
+        var nummer = ++_suchNummer;
+        await Task.Delay(250);
+        if (nummer == _suchNummer)
+            await NeuSuchenAsync();
+    }
+
+    private Task FamilieGewechseltAsync() => FilternAsync([]);
+
+    private Task FilternAsync(MerkmalFilter[] filter)
+    {
+        _filter = filter;
+        return NeuSuchenAsync();
+    }
+
+    private string ZeilenKlasse(TeilZeile teil) =>
+        string.Join(' ', new[] { teil.AktivKz ? null : "es-inactive", teil.Id == _gewaehltId ? "app-gewaehlt" : null }.OfType<string>());
+
+    private Task TasteAsync(KeyboardEventArgs e, int id) => e.Key == "Enter" ? WaehlenAsync(id) : Task.CompletedTask;
+
+    private Task WaehlenAsync(int id)
+    {
+        if (id == _gewaehltId && _detail is not null)
+            return Task.CompletedTask;
+        (_gewaehltId, _detail) = (id, null);
+        return DetailLadenAsync();
+    }
+
+    private async Task DetailLadenAsync()
+    {
+        if (_gewaehltId is not { } id)
+            return;
+        try
+        {
+            var detail = await Client.HolenAsync<TeilDetail>($"api/teile/{id}");
+            // Inzwischen kann ein anderes Teil gewählt sein.
+            if (id == _gewaehltId)
+                (_detail, _fehler) = (detail, null);
+        }
+        catch (ServiceFehler e)
+        {
+            _fehler = e.Message;
+        }
+    }
+
+    private Task NeuSuchenAsync()
+    {
+        _seite = 1;
+        return LadenAsync();
+    }
+
+    private Task BlaetternAsync(int richtung)
+    {
+        _seite += richtung;
+        return LadenAsync();
+    }
+
+    private void Oeffnen(TeilZeile? teil)
+    {
+        TippVerbergen();
+        (_auswahl, _offen) = (teil, true);
+    }
+
+    private async Task TippZeigenAsync(int id, MouseEventArgs e)
+    {
+        var nummer = ++_tippNummer;
+        // Kurz warten, damit beim Durchfahren der Liste nicht jede Zeile geladen wird.
+        await Task.Delay(300);
+        if (nummer != _tippNummer)
+            return;
+        try
+        {
+            var detail = await Client.HolenAsync<TeilDetail>($"api/teile/{id}");
+            if (nummer == _tippNummer)
+                (_tipp, _tippX, _tippY) = (detail, (int)e.ClientX, (int)e.ClientY);
+        }
+        catch (ServiceFehler)
+        {
+            // Der Tipp ist nur eine Hilfe, ohne ihn bleibt die Liste benutzbar.
+        }
+    }
+
+    private void TippVerbergen()
+    {
+        _tippNummer++;
+        _tipp = null;
+    }
+
+    private async Task GeschlossenAsync()
+    {
+        _offen = false;
+        await LadenAsync();
+        await DetailLadenAsync();
+    }
+}

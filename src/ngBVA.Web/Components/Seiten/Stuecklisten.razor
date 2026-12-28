@@ -1,0 +1,9 @@
+@page "/stammdaten/stuecklisten"
+@inject ServiceClient Client
+
+<StammListe T="StuecklisteDto" Titel="Stücklisten" NeuText="Neue Stückliste" SuchText='x => $"{x.Bezeichnung} {x.Beschreibung}"' IstAktiv="x => x.AktivKz"
+            Laden="@(inaktive => Client.HolenAsync<List<StuecklisteDto>>($"api/stuecklisten?auchInaktive={inaktive}"))">
+    <Kopf><th>Bezeichnung</th><th>Beschreibung</th></Kopf>
+    <Zeile Context="x"><td>@x.Bezeichnung</td><td>@x.Beschreibung</td></Zeile>
+    <Dialog Context="d"><StuecklisteDialog Satz="d.Satz" Geschlossen="d.Geschlossen" /></Dialog>
+</StammListe>

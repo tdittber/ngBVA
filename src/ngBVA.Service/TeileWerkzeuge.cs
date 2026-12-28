@@ -17,12 +17,12 @@ public class TeileWerkzeuge(BvaDbContext db, TeileDienst teile, MerkmalDienst me
         CancellationToken ct,
         [Description("Teiltext in Bezeichnung oder Beschreibung")] string? text = null,
         [Description("Id aus familien_auflisten")] int? familieId = null,
-        [Description("Filter je Merkmal; Merkmal-Ids aus merkmale_der_familie. Zahlen in der Einheit des Merkmals")] MerkmalFilter[]? merkmalFilter = null,
+        [Description("Filter je Merkmal; Merkmal-Ids aus merkmale_der_familie. von/bis gelten in der Einheit einheitId, ohne Angabe in der Basiseinheit mit Faktor 1")] MerkmalFilter[]? merkmalFilter = null,
         int seite = 1, int seitenGroesse = 50) =>
         AusfuehrenAsync(() => teile.SuchenAsync(new(text, familieId, merkmalFilter, false, seite, seitenGroesse), ct));
 
     [McpServerTool(Name = "teil_details", ReadOnly = true)]
-    [Description("Merkmale, Bestand je Lagerort und Lieferanten eines Teils.")]
+    [Description("Merkmale, Bestand je Lagerort, Lieferanten, Stücklisten und Namen der Dokumente eines Teils.")]
     public Task<TeilDetail> TeilDetails(int teilId, CancellationToken ct) =>
         AusfuehrenAsync(async () => await teile.DetailAsync(teilId, ct) ?? throw new McpException($"Teil {teilId} ist nicht vorhanden."));
 
@@ -31,17 +31,19 @@ public class TeileWerkzeuge(BvaDbContext db, TeileDienst teile, MerkmalDienst me
     public Task<List<FamilieDto>> FamilienAuflisten(CancellationToken ct) =>
         db.Familien.Aktive().OrderBy(f => f.Bezeichnung).Select(f => new FamilieDto(f.Id, f.Bezeichnung, f.ParentId, f.AktivKz)).ToListAsync(ct);
 
-    public record MerkmalMitWerten(int Id, string Bezeichnung, MerkmalTyp Typ, string? Einheit, List<KatalogwertDto> Katalogwerte);
+    public record MerkmalMitWerten(int Id, string Bezeichnung, MerkmalTyp Typ, List<EinheitDto> Einheiten, int? StandardEinheitId, List<KatalogwertDto> Katalogwerte);
 
     [McpServerTool(Name = "merkmale_der_familie", ReadOnly = true)]
-    [Description("Merkmale einer Teile-Familie einschließlich der geerbten, bei attributiven Merkmalen mit den Katalogwerten.")]
+    [Description("Merkmale einer Teile-Familie einschließlich der geerbten, bei attributiven Merkmalen mit den Katalogwerten, bei variablen mit den möglichen Einheiten.")]
     public async Task<List<MerkmalMitWerten>> MerkmaleDerFamilie(int familieId, CancellationToken ct)
     {
         var ergebnis = new List<MerkmalMitWerten>();
         foreach (var m in await merkmale.MerkmaleDerFamilieAsync(familieId, ct))
         {
             var werte = m.KatalogId is { } katalogId ? await merkmale.SichtbareWerteAsync(katalogId, ct) : [];
-            ergebnis.Add(new(m.Id, m.Bezeichnung, m.Typ, m.Einheit, [.. werte.Select(w => new KatalogwertDto(w.Id, w.Wert))]));
+            var einheiten = await db.Einheiten.Where(x => x.KatalogId == m.EinheitKatalogId).OrderBy(x => x.Faktor)
+                .Select(x => new EinheitDto(x.Id, x.Bezeichnung, x.Faktor)).ToListAsync(ct);
+            ergebnis.Add(new(m.Id, m.Bezeichnung, m.Typ, einheiten, m.StandardEinheitId, [.. werte.Select(w => new KatalogwertDto(w.Id, w.Wert))]));
         }
         return ergebnis;
     }

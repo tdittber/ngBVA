@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using ngBVA.Daten.Dienste;
 using ngBVA.Daten.Entitaeten;
 
@@ -18,7 +20,7 @@ public class StammdatenTests(Datenbank datenbank)
     }
 
     public static TheoryData<string> NichtLoeschbar => new(
-        "Teil", "Familie", "Merkmal", "Katalog", "Katalogwert", "Lagerort", "Stueckliste", "Lieferant");
+        "Teil", "Familie", "Merkmal", "Katalog", "Katalogwert", "Einheitenkatalog", "Lagerort", "Stueckliste", "Lieferant");
 
     [Theory]
     [MemberData(nameof(NichtLoeschbar))]
@@ -32,6 +34,7 @@ public class StammdatenTests(Datenbank datenbank)
             "Merkmal" => Testdaten.Variabel(),
             "Katalog" => Testdaten.Katalog(),
             "Katalogwert" => new TeiMerkmalWert { Wert = "radial", Katalog = Testdaten.Katalog() },
+            "Einheitenkatalog" => new TeiEinheitKatalog { Bezeichnung = Testdaten.Name("Einheiten") },
             "Lagerort" => Testdaten.Lagerort(),
             "Stueckliste" => new TeiStueckliste { Bezeichnung = Testdaten.Name("SL") },
             _ => new TeiLieferant { Name = Testdaten.Name("Lieferant") },
@@ -108,6 +111,26 @@ public class StammdatenTests(Datenbank datenbank)
         };
         db.AddRange(Satz(), Satz());
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task Migration_uebernimmt_bisher_feste_Einheiten()
+    {
+        await using var db = datenbank.Neu("migration_einheiten");
+        await db.GetService<IMigrator>().MigrateAsync("Teileverwaltung");
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO "teiFamilie" ("Id", "Bezeichnung", "AktivKz") VALUES (1, 'F', true);
+            INSERT INTO "teiTeil" ("Id", "FamilieId", "Bezeichnung", "MinBestand", "MaxBestand", "AktivKz") VALUES (1, 1, 'T', 0, 0, true);
+            INSERT INTO "teiMerkmal" ("Id", "Bezeichnung", "Typ", "Einheit", "AktivKz") VALUES (1, 'Kap', 1, 'µF', true), (2, 'Text', 1, NULL, true);
+            INSERT INTO "teiTeilMerkmal" ("TeilId", "MerkmalId", "WertZahl", "WertText") VALUES (1, 1, 4.7, NULL), (1, 2, NULL, 'x');
+            """);
+
+        await db.Database.MigrateAsync();
+
+        var werte = await db.TeilMerkmale.Include(x => x.Einheit).OrderBy(x => x.MerkmalId).ToListAsync();
+        Assert.Equal((4.7m, "µF"), (werte[0].WertZahl!.Value, werte[0].Einheit!.Bezeichnung));
+        Assert.Null(werte[1].EinheitId);
+        Assert.Equal("µF", (await db.Merkmale.Include(x => x.EinheitKatalog).SingleAsync(x => x.Id == 1)).EinheitKatalog!.Bezeichnung);
     }
 
     [Fact]

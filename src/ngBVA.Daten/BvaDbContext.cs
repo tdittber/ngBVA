@@ -12,12 +12,17 @@ public class BvaDbContext(DbContextOptions<BvaDbContext> options) : DbContext(op
     public DbSet<TeiTeilMerkmal> TeilMerkmale => Set<TeiTeilMerkmal>();
     public DbSet<TeiMerkmalKatalog> MerkmalKataloge => Set<TeiMerkmalKatalog>();
     public DbSet<TeiMerkmalWert> MerkmalWerte => Set<TeiMerkmalWert>();
+    public DbSet<TeiEinheitKatalog> EinheitKataloge => Set<TeiEinheitKatalog>();
+    public DbSet<TeiEinheit> Einheiten => Set<TeiEinheit>();
     public DbSet<TeiLagerort> Lagerorte => Set<TeiLagerort>();
     public DbSet<TeiBuchung> Buchungen => Set<TeiBuchung>();
     public DbSet<TeiStueckliste> Stuecklisten => Set<TeiStueckliste>();
     public DbSet<TeiStuecklistePos> StuecklistePositionen => Set<TeiStuecklistePos>();
     public DbSet<TeiLieferant> Lieferanten => Set<TeiLieferant>();
     public DbSet<TeiLieferantTeil> LieferantTeile => Set<TeiLieferantTeil>();
+    public DbSet<DokArt> DokumentArten => Set<DokArt>();
+    public DbSet<DokDokument> Dokumente => Set<DokDokument>();
+    public DbSet<DokDok2Tab> DokumentZuordnungen => Set<DokDok2Tab>();
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -40,7 +45,7 @@ public class BvaDbContext(DbContextOptions<BvaDbContext> options) : DbContext(op
     private void LoeschenPruefen()
     {
         var eintrag = ChangeTracker.Entries()
-            .FirstOrDefault(e => e.State == EntityState.Deleted && e.Entity is (IStammdatum or TeiMerkmalWert));
+            .FirstOrDefault(e => e.State == EntityState.Deleted && e.Entity is (IStammdatum or TeiMerkmalWert or TeiBuchung));
         if (eintrag is not null)
             throw new RegelverletzungException($"{eintrag.Metadata.GetTableName()} kann nicht gelöscht werden.");
     }
@@ -85,11 +90,24 @@ public class BvaDbContext(DbContextOptions<BvaDbContext> options) : DbContext(op
         modelBuilder.Entity<TeiLagerort>().HasIndex(x => x.Bezeichnung).IsUnique();
         modelBuilder.Entity<TeiStueckliste>().HasIndex(x => x.Bezeichnung).IsUnique();
 
+        modelBuilder.Entity<TeiEinheit>().HasIndex(x => new { x.KatalogId, x.Bezeichnung }).IsUnique();
+        modelBuilder.Entity<TeiEinheit>().ToTable(t => t.HasCheckConstraint("CK_teiEinheit_Faktor", "\"Faktor\" > 0"));
+        modelBuilder.Entity<TeiTeilMerkmal>().ToTable(t => t.HasCheckConstraint("CK_teiTeilMerkmal_Einheit",
+            "\"EinheitId\" IS NULL OR \"WertZahl\" IS NOT NULL"));
         modelBuilder.Entity<TeiTeilMerkmal>().ToTable(t => t.HasCheckConstraint("CK_teiTeilMerkmal_GenauEinWert",
             "num_nonnulls(\"WertZahl\", \"WertText\", \"MerkmalWertId\") = 1"));
         modelBuilder.Entity<TeiMerkmal>().ToTable(t => t.HasCheckConstraint("CK_teiMerkmal_Typ",
-            "(\"Typ\" = 1 AND \"KatalogId\" IS NULL) OR (\"Typ\" = 2 AND \"KatalogId\" IS NOT NULL AND \"Einheit\" IS NULL)"));
+            "(\"Typ\" = 1 AND \"KatalogId\" IS NULL) OR (\"Typ\" = 2 AND \"KatalogId\" IS NOT NULL AND \"EinheitKatalogId\" IS NULL)"));
+        modelBuilder.Entity<TeiMerkmal>().ToTable(t => t.HasCheckConstraint("CK_teiMerkmal_StandardEinheit",
+            "\"StandardEinheitId\" IS NULL OR \"EinheitKatalogId\" IS NOT NULL"));
         modelBuilder.Entity<TeiBuchung>().ToTable(t => t.HasCheckConstraint("CK_teiBuchung_Menge", "\"Menge\" > 0"));
+
+        modelBuilder.Entity<DokArt>().HasIndex(x => x.Bezeichnung).IsUnique();
+        modelBuilder.Entity<DokArt>().HasData(
+            new DokArt { Id = 1, Bezeichnung = "Datenblatt" },
+            new DokArt { Id = 2, Bezeichnung = "Bild", IstBild = true });
+        modelBuilder.Entity<DokDok2Tab>().HasKey(x => new { x.DokumentId, x.KlasseId, x.KlasseKey });
+        modelBuilder.Entity<DokDok2Tab>().HasIndex(x => new { x.KlasseId, x.KlasseKey });
 
         foreach (var typ in modelBuilder.Model.GetEntityTypes())
         {

@@ -1,0 +1,11 @@
+@* Nur beim Ändern sichtbar: Neue Stammdaten sind immer aktiv. *@
+@if (Sichtbar)
+{
+    <label class="es-check"><input type="checkbox" name="aktiv" checked="@Aktiv" @onchange="e => AktivChanged.InvokeAsync(e.Value is true)" /> Aktiv</label>
+}
+
+@code {
+    [Parameter] public bool Sichtbar { get; set; }
+    [Parameter] public bool Aktiv { get; set; }
+    [Parameter] public EventCallback<bool> AktivChanged { get; set; }
+}

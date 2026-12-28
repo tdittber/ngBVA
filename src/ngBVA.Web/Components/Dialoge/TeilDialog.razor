@@ -1,0 +1,259 @@
+@inject ServiceClient Client
+
+<PflegeDialog @ref="_dialog" Breit Titel="@(Satz is null ? "Teil anlegen" : "Teil ändern")" Laden="LadenAsync" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <div class="app-spalten">
+        <label class="es-field"><span class="es-label">Bezeichnung</span><input class="es-input" name="bezeichnung" required autofocus @bind="_bezeichnung" /></label>
+        <label class="es-field">
+            <span class="es-label">Teile-Familie</span>
+            <select class="es-input" name="familie" required @bind="_familieId" @bind:after="() => _dialog.AusfuehrenAsync(MerkmaleLadenAsync)">
+                <option value="">Bitte wählen</option>
+                @foreach (var knoten in _familien)
+                {
+                    <option value="@knoten.Familie.Id">@knoten.Eingerueckt</option>
+                }
+            </select>
+        </label>
+    </div>
+    <label class="es-field"><span class="es-label">Beschreibung</span><input class="es-input" name="beschreibung" @bind="_beschreibung" /></label>
+    <div class="app-spalten">
+        <label class="es-field"><span class="es-label">Min. Bestand</span><input class="es-input" type="number" name="min" min="0" step="any" @bind="_min" /></label>
+        <label class="es-field"><span class="es-label">Max. Bestand</span><input class="es-input" type="number" name="max" min="0" step="any" @bind="_max" /></label>
+    </div>
+    <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
+
+    <section class="app-abschnitt">
+        <h3 class="es-label">Merkmale</h3>
+        @if (_felder.Count == 0)
+        {
+            <div class="es-hint">@(_familieId is null ? "Die Merkmale erscheinen, sobald eine Teile-Familie gewählt ist." : "Diese Teile-Familie hat keine Merkmale.")</div>
+        }
+        @if (EntfallendeMerkmale().ToList() is { Count: > 0 } entfallend)
+        {
+            <div class="es-warning-bar">Beim Speichern entfallen Werte, die nicht zur gewählten Familie gehören: @string.Join(", ", entfallend.Select(m => m.Merkmal))</div>
+        }
+        <div class="app-spalten">
+            @foreach (var feld in _felder)
+            {
+                <label class="es-field" @key="feld.Merkmal.Id">
+                    <span class="es-label">@feld.Merkmal.Bezeichnung</span>
+                    @if (feld.Merkmal.Typ == MerkmalTyp.Attributiv)
+                    {
+                        <select class="es-input" name="merkmal-@feld.Merkmal.Id" @bind="feld.WertId">
+                            <option value="">Keine Angabe</option>
+                            @foreach (var wert in feld.Werte)
+                            {
+                                <option value="@wert.Id">@wert.Wert</option>
+                            }
+                        </select>
+                    }
+                    else if (feld.Merkmal.EinheitKatalogId is not null)
+                    {
+                        <span class="app-zahl-einheit">
+                            <input class="es-input" name="merkmal-@feld.Merkmal.Id" inputmode="decimal" @bind="feld.Text" />
+                            <select class="es-input" name="einheit-@feld.Merkmal.Id" aria-label="Einheit für @feld.Merkmal.Bezeichnung" @bind="feld.EinheitId">
+                                <option value="">Einheit</option>
+                                @foreach (var einheit in feld.Einheiten)
+                                {
+                                    <option value="@einheit.Id">@einheit.Bezeichnung</option>
+                                }
+                            </select>
+                        </span>
+                    }
+                    else
+                    {
+                        <input class="es-input" name="merkmal-@feld.Merkmal.Id" @bind="feld.Text" />
+                    }
+                </label>
+            }
+        </div>
+    </section>
+
+    <section class="app-abschnitt">
+        <h3 class="es-label">Lieferanten</h3>
+        @if (_artikel.Count > 0)
+        {
+            <div class="es-table-frame">
+                <table class="es-table">
+                    <thead><tr><th>Lieferant</th><th>Artikelnummer</th><th class="es-number">Einzelpreis</th><th class="app-aktion"></th></tr></thead>
+                    <tbody>
+                        @foreach (var artikel in _artikel)
+                        {
+                            <tr>
+                                <td>@artikel.Lieferant</td><td>@artikel.Artikelnummer</td><td class="es-number">@artikel.Einzelpreis.ToString("N2") €</td>
+                                <td class="app-aktion"><button type="button" class="es-button es-button-compact" data-aktion="lieferant-weg" @onclick="() => _artikel.Remove(artikel)">Entfernen</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        <div class="app-eingabezeile">
+            <label class="es-field">
+                <span class="es-label">Lieferant</span>
+                <select class="es-input" name="lieferant" @bind="_lieferantId">
+                    <option value="">Bitte wählen</option>
+                    @foreach (var lieferant in _lieferanten)
+                    {
+                        <option value="@lieferant.Id">@lieferant.Name</option>
+                    }
+                </select>
+            </label>
+            <label class="es-field"><span class="es-label">Artikelnummer</span><input class="es-input" name="artikelnummer" @bind="_artikelnummer" /></label>
+            <label class="es-field"><span class="es-label">Einzelpreis (€)</span><input class="es-input" type="number" name="preis" min="0" step="any" @bind="_preis" /></label>
+            <button type="button" class="es-button" data-aktion="lieferant-hinzu" disabled="@(_lieferantId is null)" @onclick="ArtikelHinzufuegen">Hinzufügen</button>
+        </div>
+    </section>
+</PflegeDialog>
+
+@code {
+    private sealed class Merkmalfeld(MerkmalDto merkmal)
+    {
+        public MerkmalDto Merkmal { get; } = merkmal;
+        public string? Text { get; set; }
+        public int? WertId { get; set; }
+        public List<KatalogwertDto> Werte { get; set; } = [];
+        public int? EinheitId { get; set; }
+        public List<EinheitDto> Einheiten { get; set; } = [];
+    }
+
+    private PflegeDialog _dialog = null!;
+    private int? _id;
+    private string _bezeichnung = "";
+    private string? _beschreibung;
+    private int? _familieId;
+    private decimal _min;
+    private decimal _max;
+    private bool _aktiv = true;
+    private List<FamilieKnoten> _familien = [];
+    private List<LieferantDto> _lieferanten = [];
+
+    // Einmal angelegte Felder bleiben erhalten, damit ein Wechsel der Familie und zurück keine Eingaben verliert.
+    private readonly Dictionary<int, Merkmalfeld> _alleFelder = [];
+    private List<Merkmalfeld> _felder = [];
+    private Dictionary<int, TeilMerkmalZeile> _gespeicherteMerkmale = [];
+
+    // Neue Lieferanten-Artikel haben noch die Id 0.
+    private List<TeilLieferantZeile> _artikel = [];
+    private HashSet<int> _gespeicherteArtikel = [];
+    private int? _lieferantId;
+    private string? _artikelnummer;
+    private decimal? _preis;
+
+    [Parameter] public TeilZeile? Satz { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    private async Task LadenAsync()
+    {
+        if (Satz is not null)
+        {
+            var detail = await Client.HolenAsync<TeilDetail>($"api/teile/{Satz.Id}");
+            var teil = detail.Teil;
+            (_id, _bezeichnung, _beschreibung, _familieId) = (teil.Id, teil.Bezeichnung, teil.Beschreibung, teil.FamilieId);
+            (_min, _max, _aktiv) = (teil.MinBestand, teil.MaxBestand, teil.AktivKz);
+            _gespeicherteMerkmale = detail.Merkmale.ToDictionary(m => m.MerkmalId);
+            _artikel = detail.Lieferanten;
+            _gespeicherteArtikel = [.. _artikel.Select(a => a.Id)];
+        }
+        _familien = FamilieBaum.Sortieren((await Client.HolenAsync<List<FamilieDto>>("api/familien?auchInaktive=true"))
+            .FindAll(f => f.AktivKz || f.Id == _familieId));
+        _lieferanten = await Client.HolenAsync<List<LieferantDto>>("api/lieferanten");
+        await MerkmaleLadenAsync();
+    }
+
+    private async Task MerkmaleLadenAsync()
+    {
+        if (_familieId is null)
+        {
+            _felder = [];
+            return;
+        }
+        var merkmale = await Client.HolenAsync<List<MerkmalDto>>($"api/familien/{_familieId}/merkmale");
+        foreach (var merkmal in merkmale.Where(m => !_alleFelder.ContainsKey(m.Id)))
+            _alleFelder[merkmal.Id] = await FeldAsync(merkmal);
+        _felder = [.. merkmale.Select(m => _alleFelder[m.Id])];
+    }
+
+    private async Task<Merkmalfeld> FeldAsync(MerkmalDto merkmal)
+    {
+        var gespeichert = _gespeicherteMerkmale.GetValueOrDefault(merkmal.Id);
+        var feld = new Merkmalfeld(merkmal)
+        {
+            Text = gespeichert?.Zahl is { } zahl ? ZahlEingabe.Anzeigen(zahl) : gespeichert?.Text,
+            WertId = gespeichert?.MerkmalWertId,
+            EinheitId = gespeichert?.EinheitId,
+        };
+        if (merkmal.EinheitKatalogId is { } einheitKatalogId)
+        {
+            feld.Einheiten = await Client.HolenAsync<List<EinheitDto>>($"api/einheitkataloge/{einheitKatalogId}/einheiten");
+            feld.EinheitId ??= merkmal.StandardEinheitId ?? (feld.Einheiten.Count == 1 ? feld.Einheiten[0].Id : null);
+        }
+        if (merkmal.KatalogId is { } katalogId)
+        {
+            feld.Werte = await Client.HolenAsync<List<KatalogwertDto>>($"api/kataloge/{katalogId}/werte");
+            // Bei einem inaktiven Teil kann der eigene Wert ausgeblendet sein. Ohne ihn ginge er beim Speichern verloren.
+            if (gespeichert is { MerkmalWertId: { } wertId, Katalogwert: { } text } && feld.Werte.TrueForAll(w => w.Id != wertId))
+                feld.Werte.Add(new(wertId, text));
+        }
+        return feld;
+    }
+
+    private IEnumerable<TeilMerkmalZeile> EntfallendeMerkmale() =>
+        _familieId is null ? [] : _gespeicherteMerkmale.Values.Where(m => _felder.TrueForAll(f => f.Merkmal.Id != m.MerkmalId));
+
+    private void ArtikelHinzufuegen()
+    {
+        if (_lieferantId is not { } lieferantId)
+            return;
+        _artikel.Add(new(0, lieferantId, _lieferanten.Single(l => l.Id == lieferantId).Name, _artikelnummer, _preis ?? 0));
+        (_lieferantId, _artikelnummer, _preis) = (null, null, null);
+    }
+
+    private static MerkmalwertEingabe? Wert(Merkmalfeld feld)
+    {
+        if (feld.Merkmal.Typ == MerkmalTyp.Attributiv)
+            return feld.WertId is null ? null : new(MerkmalWertId: feld.WertId);
+        if (string.IsNullOrWhiteSpace(feld.Text))
+            return null;
+        var istZahl = ZahlEingabe.Lesen(feld.Text, out var zahl);
+        if (feld.Merkmal.EinheitKatalogId is null)
+            return istZahl ? new(Zahl: zahl) : new(Text: feld.Text.Trim());
+        if (!istZahl)
+            throw new ServiceFehler($"{feld.Merkmal.Bezeichnung}: Bitte eine Zahl ohne Tausenderpunkt eingeben.");
+        return feld.EinheitId is { } einheitId
+            ? new(Zahl: zahl, EinheitId: einheitId)
+            : throw new ServiceFehler($"{feld.Merkmal.Bezeichnung}: Bitte eine Einheit wählen.");
+    }
+
+    private async Task SpeichernAsync()
+    {
+        if (_familieId is not { } familieId)
+            throw new ServiceFehler("Bitte eine Teile-Familie wählen.");
+        // Erst alles prüfen, dann schreiben.
+        var werte = _felder.ToDictionary(f => f.Merkmal.Id, Wert);
+        ArtikelHinzufuegen();
+
+        _id = await Client.SpeichernAsync("api/teile", _id, new TeilEingabe(_bezeichnung, familieId, _beschreibung, _min, _max, _aktiv));
+
+        foreach (var (merkmalId, wert) in werte.Where(w => w.Value is not null))
+            await Client.AendernAsync($"api/teile/{_id}/merkmale/{merkmalId}", wert);
+        foreach (var merkmalId in _gespeicherteMerkmale.Keys.Where(id => werte.GetValueOrDefault(id) is null).ToList())
+        {
+            await Client.LoeschenAsync($"api/teile/{_id}/merkmale/{merkmalId}");
+            _gespeicherteMerkmale.Remove(merkmalId);
+        }
+
+        foreach (var artikelId in _gespeicherteArtikel.Except(_artikel.Select(a => a.Id)).ToList())
+        {
+            await Client.LoeschenAsync($"api/teile/{_id}/lieferanten/{artikelId}");
+            _gespeicherteArtikel.Remove(artikelId);
+        }
+        for (var i = 0; i < _artikel.Count; i++)
+        {
+            if (_artikel[i] is not { Id: 0 } neu)
+                continue;
+            var artikelId = await Client.AnlegenAsync($"api/teile/{_id}/lieferanten", new LieferantTeilEingabe(neu.LieferantId, neu.Artikelnummer, neu.Einzelpreis));
+            _artikel[i] = neu with { Id = artikelId };
+            _gespeicherteArtikel.Add(artikelId);
+        }
+    }
+}

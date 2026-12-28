@@ -1,0 +1,95 @@
+@* Rahmen für alle Pflegedialoge: Laden, Speichern, Abbrechen und Fehlermeldung. *@
+@inject IJSRuntime Js
+
+<dialog @ref="_dialog" class="es-dialog @(Breit ? "es-dialog-wide" : null)" aria-labelledby="dialog-titel"
+        @oncancel="AbbrechenAsync" @oncancel:preventDefault @onclose="AbbrechenAsync">
+    <form class="es-dialog-layout" @onsubmit="SpeichernAsync" @onsubmit:preventDefault>
+        <h2 class="es-dialog-header" id="dialog-titel">@Titel</h2>
+        <div class="es-dialog-body">
+            @if (_fehler is not null)
+            {
+                <div class="es-error-bar" role="alert">@_fehler</div>
+            }
+            @if (_geladen)
+            {
+                @ChildContent
+            }
+            else if (_fehler is null)
+            {
+                <div class="es-hint">Lade …</div>
+            }
+        </div>
+        <div class="es-dialog-footer">
+            <button type="button" class="es-button" data-aktion="abbrechen" @onclick="AbbrechenAsync">Abbrechen</button>
+            <button type="submit" class="es-button es-button-primary" disabled="@(!_geladen || _laeuft)">@SpeichernText</button>
+        </div>
+    </form>
+</dialog>
+
+@code {
+    private ElementReference _dialog;
+    private string? _fehler;
+    private bool _geladen;
+    private bool _laeuft;
+    private bool _geschlossen;
+
+    [Parameter, EditorRequired] public string Titel { get; set; } = "";
+    [Parameter] public bool Breit { get; set; }
+    [Parameter] public string SpeichernText { get; set; } = "Speichern";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    /// <summary>Lädt Daten, bevor der Inhalt erscheint.</summary>
+    [Parameter] public Func<Task>? Laden { get; set; }
+    [Parameter, EditorRequired] public Func<Task> Speichern { get; set; } = null!;
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    protected override async Task OnInitializedAsync() =>
+        _geladen = Laden is null || await AusfuehrenAsync(Laden);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await Js.InvokeVoidAsync("esDialogOeffnen", _dialog);
+    }
+
+    /// <summary>Führt eine Aktion aus und zeigt fachliche Fehler im Dialog an.</summary>
+    public async Task<bool> AusfuehrenAsync(Func<Task> aktion)
+    {
+        _fehler = null;
+        try
+        {
+            await aktion();
+            return true;
+        }
+        catch (ServiceFehler e)
+        {
+            _fehler = e.Message;
+            return false;
+        }
+        finally
+        {
+            StateHasChanged();
+        }
+    }
+
+    private async Task SpeichernAsync()
+    {
+        if (_laeuft || !_geladen)
+            return;
+        _laeuft = true;
+        var erfolgreich = await AusfuehrenAsync(Speichern);
+        _laeuft = false;
+        if (erfolgreich)
+            await SchliessenAsync();
+    }
+
+    // Während des Speicherns gesperrt, damit kein halb gespeicherter Stand unbemerkt bleibt.
+    private Task AbbrechenAsync() => _laeuft ? Task.CompletedTask : SchliessenAsync();
+
+    private Task SchliessenAsync()
+    {
+        if (_geschlossen)
+            return Task.CompletedTask;
+        _geschlossen = true;
+        return Geschlossen.InvokeAsync();
+    }
+}

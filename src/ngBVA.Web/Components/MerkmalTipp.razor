@@ -1,0 +1,32 @@
+@* Quicktipp mit den Merkmalen eines Teils, neben dem Mauszeiger und immer im Fenster. *@
+
+<div class="es-tooltip app-tipp" role="tooltip" style="@Lage">
+    <strong>@Detail.Teil.Bezeichnung</strong>
+    @if (Detail.Merkmale.Count == 0)
+    {
+        <div>Keine Merkmale hinterlegt.</div>
+    }
+    else
+    {
+        <dl>
+            @foreach (var merkmal in Detail.Merkmale)
+            {
+                <dt>@merkmal.Merkmal</dt>
+                <dd>@Wert(merkmal)</dd>
+            }
+        </dl>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public TeilDetail Detail { get; set; } = null!;
+    [Parameter] public int X { get; set; }
+    [Parameter] public int Y { get; set; }
+
+    // Die Höhe ist geschätzt, damit der Tipp am unteren Rand nicht abgeschnitten wird.
+    private string Lage =>
+        $"left:max(8px,min({X + 16}px,calc(100vw - 336px)));top:max(8px,min({Y + 16}px,calc(100vh - {60 + 24 * Math.Max(1, Detail.Merkmale.Count)}px)))";
+
+    private static string? Wert(TeilMerkmalZeile m) =>
+        m.Zahl is { } zahl ? $"{ZahlEingabe.Anzeigen(zahl)} {m.Einheit}".TrimEnd() : m.Katalogwert ?? m.Text;
+}

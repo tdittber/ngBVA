@@ -3,24 +3,6 @@ using ngBVA.Daten.Entitaeten;
 
 namespace ngBVA.Daten.Dienste;
 
-/// <summary>Filter für ein Merkmal. Alle gesetzten Angaben müssen zutreffen.</summary>
-public record MerkmalFilter(int MerkmalId, decimal? Von = null, decimal? Bis = null, string? Text = null, int[]? MerkmalWertIds = null);
-
-/// <summary>Eine Familie schließt ihre untergeordneten Familien ein.</summary>
-public record TeileSuche(string? Text = null, int? FamilieId = null, MerkmalFilter[]? Merkmale = null,
-    bool AuchInaktive = false, int Seite = 1, int SeitenGroesse = 50);
-
-public record TeilZeile(int Id, string Bezeichnung, string? Beschreibung, int FamilieId, string Familie,
-    decimal Bestand, decimal MinBestand, decimal MaxBestand, bool Mangel, bool AktivKz);
-public record TeileSeite(int Gesamt, List<TeilZeile> Zeilen);
-
-public record TeilMerkmalZeile(int MerkmalId, string Merkmal, string? Einheit, decimal? Zahl, string? Text, int? MerkmalWertId, string? Katalogwert);
-public record TeilBestandZeile(int LagerortId, string Lagerort, decimal Menge);
-public record TeilLieferantZeile(int Id, int LieferantId, string Lieferant, string? Artikelnummer, decimal Einzelpreis);
-public record TeilDetail(TeilZeile Teil, List<TeilMerkmalZeile> Merkmale, List<TeilBestandZeile> Bestaende, List<TeilLieferantZeile> Lieferanten);
-
-public record Verfuegbarkeit(int TeilId, string Teil, decimal Benoetigt, decimal Bestand, decimal Fehlt);
-
 public class TeileDienst(BvaDbContext db, FamilieDienst familien)
 {
     public async Task<TeileSeite> SuchenAsync(TeileSuche suche, CancellationToken ct = default)
@@ -39,12 +21,16 @@ public class TeileDienst(BvaDbContext db, FamilieDienst familien)
         }
         foreach (var f in suche.Merkmale ?? [])
         {
+            // In der Basiseinheit vergleichen, damit 1000 nF und 1 µF gleich sind.
+            var faktor = f.EinheitId is null ? 1 : await db.Einheiten.Where(e => e.Id == f.EinheitId).Select(e => (decimal?)e.Faktor).SingleOrDefaultAsync(ct)
+                ?? throw new RegelverletzungException($"Einheit {f.EinheitId} ist nicht vorhanden.");
+            var (von, bis) = (f.Von * faktor, f.Bis * faktor);
             var text = string.IsNullOrWhiteSpace(f.Text) ? null : Suchmuster(f.Text);
             var werte = f.MerkmalWertIds is { Length: > 0 } ? f.MerkmalWertIds : null;
             var werteAlsListe = werte ?? [];
             teile = teile.Where(t => t.Merkmale.Any(m => m.MerkmalId == f.MerkmalId
-                && (f.Von == null || m.WertZahl >= f.Von)
-                && (f.Bis == null || m.WertZahl <= f.Bis)
+                && (von == null || m.WertZahl * (m.Einheit == null ? 1 : m.Einheit.Faktor) >= von)
+                && (bis == null || m.WertZahl * (m.Einheit == null ? 1 : m.Einheit.Faktor) <= bis)
                 && (text == null || EF.Functions.ILike(m.WertText!, text, "\\"))
                 && (werte == null || werteAlsListe.Contains(m.MerkmalWertId!.Value))));
         }
@@ -63,7 +49,7 @@ public class TeileDienst(BvaDbContext db, FamilieDienst familien)
 
         var merkmale = await db.TeilMerkmale.Where(m => m.TeilId == teilId && m.Merkmal.AktivKz)
             .OrderBy(m => m.Merkmal.Bezeichnung)
-            .Select(m => new TeilMerkmalZeile(m.MerkmalId, m.Merkmal.Bezeichnung, m.Merkmal.Einheit, m.WertZahl, m.WertText, m.MerkmalWertId, m.MerkmalWert!.Wert))
+            .Select(m => new TeilMerkmalZeile(m.MerkmalId, m.Merkmal.Bezeichnung, m.Einheit!.Bezeichnung, m.EinheitId, m.WertZahl, m.WertText, m.MerkmalWertId, m.MerkmalWert!.Wert))
             .ToListAsync(ct);
 
         var mengen = (await db.BestandJeLagerortAsync(teilId, ct)).Where(b => b.Menge != 0).ToDictionary(b => b.LagerortId, b => b.Menge);
@@ -75,7 +61,16 @@ public class TeileDienst(BvaDbContext db, FamilieDienst familien)
             .Select(l => new TeilLieferantZeile(l.Id, l.LieferantId, l.Lieferant.Name, l.Artikelnummer, l.Einzelpreis))
             .ToListAsync(ct);
 
-        return new(teil, merkmale, bestaende, lieferanten);
+        var stuecklisten = await db.StuecklistePositionen.Where(p => p.TeilId == teilId && p.Stueckliste.AktivKz)
+            .OrderBy(p => p.Stueckliste.Bezeichnung).ThenBy(p => p.Position)
+            .Select(p => new TeilStuecklisteZeile(p.Id, p.StuecklisteId, p.Stueckliste.Bezeichnung, p.Menge, p.Position))
+            .ToListAsync(ct);
+
+        var dokumente = await db.DokumentZuordnungen
+            .Where(z => z.KlasseId == DokumentKlasse.Teil && z.KlasseKey == teilId && z.Dokument.AktivKz).OrderBy(z => z.DokumentId)
+            .Select(z => new DokumentZeile(z.DokumentId, z.Dokument.Bezeichnung, z.Dokument.Art.IstBild ? DokumentArt.Bild : DokumentArt.Pdf)).ToListAsync(ct);
+
+        return new(teil, merkmale, bestaende, lieferanten, stuecklisten, dokumente);
     }
 
     /// <summary>Bedarf einer Stückliste gegen den Gesamtbestand. Null, wenn es die Stückliste nicht gibt.</summary>

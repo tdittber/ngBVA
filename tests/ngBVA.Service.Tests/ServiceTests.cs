@@ -6,7 +6,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
-using ngBVA.Daten.Entitaeten;
 using Testcontainers.PostgreSql;
 
 namespace ngBVA.Service.Tests;
@@ -21,7 +20,8 @@ public class ServiceFixture : IAsyncLifetime
     {
         await _container.StartAsync();
         _factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(b => b.UseSetting("ConnectionStrings:Ngbva", _container.GetConnectionString()));
+            .WithWebHostBuilder(b => b.UseSetting("ConnectionStrings:Ngbva", _container.GetConnectionString())
+                .UseSetting("Dokumente:Pfad", Path.Combine(Path.GetTempPath(), "ngbva-tests")));
         Http = _factory.CreateClient();
     }
 
@@ -97,7 +97,7 @@ public class ServiceTests(ServiceFixture fixture) : IClassFixture<ServiceFixture
         var familie = await FamilieAsync();
         var katalog = await NeuAsync("/api/kataloge", new StammEingabe(Name("Katalog")));
         var radial = await NeuAsync($"/api/kataloge/{katalog}/werte", new KatalogwertEingabe("radial"));
-        var kapazitaet = await NeuAsync("/api/merkmale", new MerkmalNeu(Name("Kap"), MerkmalTyp.Variabel, "µF"));
+        var kapazitaet = await NeuAsync("/api/merkmale", new MerkmalNeu(Name("Kap"), MerkmalTyp.Variabel));
         var bauform = await NeuAsync("/api/merkmale", new MerkmalNeu(Name("Bauform"), MerkmalTyp.Attributiv, KatalogId: katalog));
         foreach (var m in new[] { kapazitaet, bauform })
             Assert.Equal(HttpStatusCode.NoContent, (await _http.PutAsync($"/api/familien/{familie}/merkmale/{m}", null)).StatusCode);
@@ -111,10 +111,61 @@ public class ServiceTests(ServiceFixture fixture) : IClassFixture<ServiceFixture
         Assert.Equal([klein], await SuchenAsync(new { familieId = familie, merkmale = new[] { new { merkmalId = kapazitaet, von = 50, bis = 200 } } }));
         Assert.Equal([gross], await SuchenAsync(new { merkmale = new[] { new { merkmalId = bauform, merkmalWertIds = new[] { radial } } } }));
         Assert.Equal(2, (await HolenAsync($"/api/familien/{familie}/merkmale")).AsArray().Count);
+        Assert.Empty((await HolenAsync($"/api/familien/{await FamilieAsync(familie)}/merkmale?nurEigene=true")).AsArray());
         Assert.Equal(2, (await HolenAsync($"/api/teile/{gross}"))["merkmale"]!.AsArray().Count);
 
         Assert.Equal(HttpStatusCode.NoContent, (await _http.DeleteAsync($"/api/teile/{gross}/merkmale/{bauform}")).StatusCode);
         Assert.Single((await HolenAsync($"/api/teile/{gross}"))["merkmale"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Einheiten_werden_bei_der_Suche_umgerechnet()
+    {
+        var katalog = await NeuAsync("/api/einheitkataloge", new StammEingabe(Name("Kapazität")));
+        var nano = await NeuAsync($"/api/einheitkataloge/{katalog}/einheiten", new EinheitEingabe("nF", 0.000000001m));
+        var mikro = await NeuAsync($"/api/einheitkataloge/{katalog}/einheiten", new EinheitEingabe("µF", 0.000001m));
+        var unbenutzt = await NeuAsync($"/api/einheitkataloge/{katalog}/einheiten", new EinheitEingabe("F", 1));
+        var merkmal = await NeuAsync("/api/merkmale", new MerkmalNeu(Name("Kap"), MerkmalTyp.Variabel, katalog));
+        var familie = await FamilieAsync();
+        await _http.PutAsync($"/api/familien/{familie}/merkmale/{merkmal}", null);
+        var (a, b) = (await TeilAsync(familie), await TeilAsync(familie));
+        await _http.PutAsJsonAsync($"/api/teile/{a}/merkmale/{merkmal}", new MerkmalwertEingabe(Zahl: 1000, EinheitId: nano));
+        await _http.PutAsJsonAsync($"/api/teile/{b}/merkmale/{merkmal}", new MerkmalwertEingabe(Zahl: 47, EinheitId: mikro));
+        object Filter(decimal von, decimal bis, int? einheit) => new { merkmale = new[] { new { merkmalId = merkmal, von, bis, einheitId = einheit } } };
+
+        Assert.Equal([a], await SuchenAsync(Filter(1, 10, mikro)));
+        Assert.Equal([b], await SuchenAsync(Filter(40000, 50000, nano)));
+        Assert.Equal([a], await SuchenAsync(Filter(0.0000005m, 0.00001m, null)));
+        Assert.Equal("nF", (string)(await HolenAsync($"/api/teile/{a}"))["merkmale"]![0]!["einheit"]!);
+
+        Assert.Equal(["nF", "µF", "F"], (await HolenAsync($"/api/einheitkataloge/{katalog}/einheiten")).AsArray().Select(e => (string)e!["bezeichnung"]!));
+        Assert.Equal(HttpStatusCode.Conflict, (await _http.DeleteAsync($"/api/einheitkataloge/{katalog}/einheiten/{nano}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await _http.DeleteAsync($"/api/einheitkataloge/{katalog}/einheiten/{unbenutzt}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await _http.PostAsJsonAsync($"/api/einheitkataloge/{katalog}/einheiten", new EinheitEingabe("mF", 0))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await _http.PutAsJsonAsync($"/api/merkmale/{merkmal}", new MerkmalAenderung(Name("Kap")))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await _http.PutAsJsonAsync($"/api/merkmale/{merkmal}", new MerkmalAenderung(Name("Kap"), katalog))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Standardeinheit_muss_aus_dem_Einheiten_Katalog_des_Merkmals_stammen()
+    {
+        async Task<(int Katalog, int Einheit)> KatalogAsync()
+        {
+            var id = await NeuAsync("/api/einheitkataloge", new StammEingabe(Name("Kapazität")));
+            return (id, await NeuAsync($"/api/einheitkataloge/{id}/einheiten", new EinheitEingabe("µF", 0.000001m)));
+        }
+        var (eigen, fremd) = (await KatalogAsync(), await KatalogAsync());
+        var name = Name("Kap");
+        var id = await NeuAsync("/api/merkmale", new MerkmalNeu(name, MerkmalTyp.Variabel, eigen.Katalog, StandardEinheitId: eigen.Einheit));
+        async Task<int?> StandardAsync() => (int?)(await HolenAsync("/api/merkmale")).AsArray().Single(m => (int)m!["id"]! == id)!["standardEinheitId"];
+        Assert.Equal(eigen.Einheit, await StandardAsync());
+
+        Assert.Equal(HttpStatusCode.Conflict, (await _http.PostAsJsonAsync("/api/merkmale", new MerkmalNeu(Name("Kap"), MerkmalTyp.Variabel, eigen.Katalog, StandardEinheitId: fremd.Einheit))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await _http.PutAsJsonAsync($"/api/merkmale/{id}", new MerkmalAenderung(name, eigen.Katalog, StandardEinheitId: fremd.Einheit))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await _http.DeleteAsync($"/api/einheitkataloge/{eigen.Katalog}/einheiten/{eigen.Einheit}")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await _http.PutAsJsonAsync($"/api/merkmale/{id}", new MerkmalAenderung(name, eigen.Katalog))).StatusCode);
+        Assert.Null(await StandardAsync());
     }
 
     [Fact]
@@ -130,7 +181,7 @@ public class ServiceTests(ServiceFixture fixture) : IClassFixture<ServiceFixture
     }
 
     [Fact]
-    public async Task Buchen_umbuchen_und_loeschen()
+    public async Task Buchen_und_umbuchen_ohne_Loeschen()
     {
         var (teil, a, b) = (await TeilAsync(), await LagerortAsync(), await LagerortAsync());
         var buchung = await ZugangAsync(teil, a, 5);
@@ -143,10 +194,9 @@ public class ServiceTests(ServiceFixture fixture) : IClassFixture<ServiceFixture
         Assert.Equal(3, (await HolenAsync($"/api/buchungen?teilId={teil}")).AsArray().Count);
         Assert.Equal(2, (await HolenAsync($"/api/teile/{teil}"))["bestaende"]!.AsArray().Count);
 
-        Assert.Equal(HttpStatusCode.Conflict, (await _http.DeleteAsync($"/api/buchungen/{buchung}")).StatusCode);
-        var weitere = await ZugangAsync(teil, b, 1);
-        Assert.Equal(HttpStatusCode.NoContent, (await _http.DeleteAsync($"/api/buchungen/{weitere}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _http.DeleteAsync($"/api/buchungen/{weitere}")).StatusCode);
+        Assert.False((await _http.DeleteAsync($"/api/buchungen/{buchung}")).IsSuccessStatusCode);
+        Assert.Equal(3, (await HolenAsync($"/api/buchungen?teilId={teil}")).AsArray().Count);
+        Assert.DoesNotContain("/api/buchungen/{id}", (await HolenAsync("/openapi/v1.json"))["paths"]!.AsObject().Select(p => p.Key));
     }
 
     [Fact]
@@ -200,6 +250,96 @@ public class ServiceTests(ServiceFixture fixture) : IClassFixture<ServiceFixture
 
         Assert.Equal(HttpStatusCode.NoContent, (await _http.DeleteAsync($"/api/stuecklisten/{liste}/positionen/{pos}")).StatusCode);
         Assert.Equal(2, (await HolenAsync($"/api/stuecklisten/{liste}/positionen")).AsArray().Count);
+    }
+
+    [Fact]
+    public async Task Teil_zeigt_aktive_Stuecklisten_mit_Position()
+    {
+        var teil = await TeilAsync();
+        var (aktiv, inaktiv) = (Name("SL"), Name("SL"));
+        foreach (var name in new[] { aktiv, inaktiv })
+        {
+            var liste = await NeuAsync("/api/stuecklisten", new StuecklisteEingabe(name));
+            await NeuAsync($"/api/stuecklisten/{liste}/positionen", new PositionEingabe(teil, 2, "C1"));
+            if (name == inaktiv)
+                Assert.Equal(HttpStatusCode.NoContent, (await _http.PutAsJsonAsync($"/api/stuecklisten/{liste}", new StuecklisteEingabe(name, AktivKz: false))).StatusCode);
+        }
+        var zeile = Assert.Single((await HolenAsync($"/api/teile/{teil}"))["stuecklisten"]!.AsArray())!;
+        Assert.Equal((aktiv, 2m, "C1"), ((string)zeile["stueckliste"]!, (decimal)zeile["menge"]!, (string)zeile["position"]!));
+    }
+
+    [Fact]
+    public async Task Leere_Lagerorte_sind_ohne_Buchung_oder_mit_Bestand_null()
+    {
+        var praefix = Name("Leer");
+        Task<int> Ort(string name) => NeuAsync("/api/lagerorte", new StammEingabe($"{praefix}-{name}"));
+        var (ohne, geleert, belegt) = (await Ort("1"), await Ort("2"), await Ort("3"));
+        var (a, b) = (await TeilAsync(), await TeilAsync());
+        await ZugangAsync(a, geleert, 4);
+        await NeuAsync("/api/buchungen", new BuchungEingabe(a, geleert, Buchungsart.Abgang, 4, "test"));
+        await ZugangAsync(a, belegt, 4);
+        await NeuAsync("/api/buchungen", new BuchungEingabe(a, belegt, Buchungsart.Abgang, 4, "test"));
+        await ZugangAsync(b, belegt, 1);
+
+        async Task<int[]> Ids(string zusatz) => [.. (await HolenAsync($"/api/lagerorte?suche={praefix}{zusatz}")).AsArray().Select(l => (int)l!["id"]!)];
+        Assert.Equal([ohne, geleert], await Ids("&nurLeere=true"));
+        Assert.Equal([ohne, geleert, belegt], await Ids(""));
+    }
+
+    [Fact]
+    public async Task Bestelloption_kann_geaendert_werden()
+    {
+        var (teil, fremd) = (await TeilAsync(), await TeilAsync());
+        var (alt, neu) = (await NeuAsync("/api/lieferanten", new LieferantEingabe(Name("L"))), await NeuAsync("/api/lieferanten", new LieferantEingabe(Name("L"))));
+        var id = await NeuAsync($"/api/teile/{teil}/lieferanten", new LieferantTeilEingabe(alt, "A1", 1));
+        Assert.Equal(HttpStatusCode.NoContent, (await _http.PutAsJsonAsync($"/api/teile/{teil}/lieferanten/{id}", new LieferantTeilEingabe(neu, "B2", 2.5m))).StatusCode);
+        var zeile = Assert.Single((await HolenAsync($"/api/teile/{teil}"))["lieferanten"]!.AsArray())!;
+        Assert.Equal((id, neu, "B2", 2.5m), ((int)zeile["id"]!, (int)zeile["lieferantId"]!, (string)zeile["artikelnummer"]!, (decimal)zeile["einzelpreis"]!));
+        Assert.Equal(HttpStatusCode.NotFound, (await _http.PutAsJsonAsync($"/api/teile/{fremd}/lieferanten/{id}", new LieferantTeilEingabe(neu, "B2", 3))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Position_einer_Stueckliste_kann_geaendert_werden()
+    {
+        var teil = await TeilAsync();
+        var (liste, fremd) = (await NeuAsync("/api/stuecklisten", new StuecklisteEingabe(Name("SL"))), await NeuAsync("/api/stuecklisten", new StuecklisteEingabe(Name("SL"))));
+        var pos = await NeuAsync($"/api/stuecklisten/{liste}/positionen", new PositionEingabe(teil, 1, "C1"));
+        async Task<HttpStatusCode> Aendern(int stueckliste, decimal menge) =>
+            (await _http.PutAsJsonAsync($"/api/stuecklisten/{stueckliste}/positionen/{pos}", new PositionEingabe(teil, menge, "C2"))).StatusCode;
+        Assert.Equal(HttpStatusCode.NoContent, await Aendern(liste, 3));
+        Assert.Equal(HttpStatusCode.Conflict, await Aendern(liste, 0));
+        Assert.Equal(HttpStatusCode.NotFound, await Aendern(fremd, 4));
+        var zeile = Assert.Single((await HolenAsync($"/api/teile/{teil}"))["stuecklisten"]!.AsArray())!;
+        Assert.Equal((pos, 3m, "C2"), ((int)zeile["id"]!, (decimal)zeile["menge"]!, (string)zeile["position"]!));
+    }
+
+    [Fact]
+    public async Task Dokumente_hochladen_abrufen_umbenennen_und_entfernen()
+    {
+        var teil = await TeilAsync();
+        byte[] png = [0x89, .. "PNG-Testbild"u8], pdf = [.. "%PDF-1.7 Test"u8];
+        Task<HttpResponseMessage> Hochladen(string art, string name, byte[] inhalt, int? id = null) =>
+            _http.PostAsync($"/api/teile/{id ?? teil}/dokumente?art={art}&name={Uri.EscapeDataString(name)}", new ByteArrayContent(inhalt));
+
+        var bild = (await (await Hochladen("Bild", "Vorderseite", png)).Content.ReadFromJsonAsync<NeueId>())!.Id;
+        Assert.Equal(HttpStatusCode.Created, (await Hochladen("Pdf", "Datenblatt Ü", pdf)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Hochladen("Pdf", "falsch", png)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Hochladen("Bild", "falsch", pdf)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Hochladen("Bild", "falsch", [.. "<svg onload=x>"u8])).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Hochladen("Bild", " ", png)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Hochladen("Bild", "ohne Teil", png, 999999)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Hochladen("Bild", "zu groß", [.. png, .. new byte[DokumentGrenzen.MaxBytes]])).StatusCode);
+
+        var antwort = await _http.GetAsync($"/api/dokumente/{bild}");
+        Assert.Equal("image/png", antwort.Content.Headers.ContentType!.MediaType);
+        Assert.Equal(png, await antwort.Content.ReadAsByteArrayAsync());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await _http.PutAsJsonAsync($"/api/dokumente/{bild}", new DokumentAenderung("Rückseite"))).StatusCode);
+        async Task<string[]> Namen() => [.. (await HolenAsync($"/api/teile/{teil}"))["dokumente"]!.AsArray().Select(d => (string)d!["name"]!)];
+        Assert.Equal(["Datenblatt Ü", "Rückseite"], (await Namen()).Order());
+        Assert.Equal(HttpStatusCode.NoContent, (await _http.DeleteAsync($"/api/dokumente/{bild}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _http.GetAsync($"/api/dokumente/{bild}")).StatusCode);
+        Assert.Equal(["Datenblatt Ü"], await Namen());
     }
 
     [Fact]

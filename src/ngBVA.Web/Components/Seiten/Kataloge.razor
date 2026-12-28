@@ -1,0 +1,9 @@
+@page "/stammdaten/kataloge"
+@inject ServiceClient Client
+
+<StammListe T="StammDto" Titel="Merkmal-Kataloge" NeuText="Neuer Katalog" SuchText="x => x.Bezeichnung" IstAktiv="x => x.AktivKz"
+            Laden="@(inaktive => Client.HolenAsync<List<StammDto>>($"api/kataloge?auchInaktive={inaktive}"))">
+    <Kopf><th>Bezeichnung</th></Kopf>
+    <Zeile Context="x"><td>@x.Bezeichnung</td></Zeile>
+    <Dialog Context="d"><KatalogDialog Satz="d.Satz" Geschlossen="d.Geschlossen" /></Dialog>
+</StammListe>

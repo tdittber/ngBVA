@@ -38,27 +38,35 @@ Ausnahmen und Regeln:
 
 - Abhängige Entitäten (teiFamilieMerkmal, teiTeilMerkmal, teiStuecklistePos, teiLieferantTeil) haben kein AktivKz und können direkt gelöscht werden.
 - teiMerkmalWert hat kein AktivKz und kann nicht gelöscht werden. Ein Katalogwert wird nicht angezeigt, wenn er nur noch inaktiven Teilen zugeordnet ist.
+- teiEinheit hat kein AktivKz. Eine Einheit kann gelöscht werden, solange sie bei keinem Teil verwendet wird und keine Standardeinheit ist.
+- Die Einheit wird beim Teil zusammen mit der Zahl aus dem Einheiten-Katalog gewählt. Am Merkmal kann eine Standardeinheit hinterlegt werden, die beim Teil vorausgewählt ist. Die Suche rechnet über den Faktor um, 1000 nF und 1 µF sind also gleich.
 - Die Bezeichnungen von teiTeil, teiLagerort und teiStueckliste sind eindeutig.
 - Ein Teil oder Lagerort mit Restbestand kann nicht deaktiviert werden.
 - Eine Umbuchung wird als Abgang und Zugang gebucht.
 - Der Bestand eines Teils an einem Lagerort darf nicht negativ werden.
-- Eine Buchung kann gelöscht werden, wenn der Bestand dadurch nicht negativ wird und Teil und Lagerort aktiv sind.
+- Eine Buchung kann nicht gelöscht werden. Korrekturen erfolgen über eine Gegenbuchung.
+- Dokumente sind immer PDF, Bilder JPG, PNG oder WebP, höchstens 20 MB. Die Dateien liegen in der Dokumentenablage, die Datenbank enthält den Pfad. Beim Entfernen wird nur das AktivKz zurückgesetzt.
 
 | Entität | Stammdaten | Beschreibung | Wichtige Attribute | Beziehungen |
 |---|:---:|---|---|---|
 | **teiTeil** | Ja | Bauteil, zu dem ein Bestand geführt wird | Bezeichnung, Beschreibung, min. Bestand, max. Bestand, AktivKz | gehört zu einer teiFamilie;  |
 | **teiFamilie** | Ja | Hierarchische Gruppierung von Teilen, z.B. elektrisches Bauteil → Widerstand | Bezeichnung, AktivKz | hat optional eine übergeordnete Teile-Familie; definiert Merkmale und erbt die der übergeordneten Familien |
-| **teiMerkmal** | Ja | Eigenschaft, die alle Teile einer Teile-Familie haben, z.B. Kapazität. Merkmale können Attributiv (feste Werte Katalog) oder Variabel sein (nummerischen Wert) | Bezeichnung, Typ (variabel/attributiv), je nach Typ Einheit oder Verweis auf Katalog, AktivKz | kann über teiFamilieMerkmal in mehreren teiFamilie genutzt werden |
+| **teiMerkmal** | Ja | Eigenschaft, die alle Teile einer Teile-Familie haben, z.B. Kapazität. Merkmale können Attributiv (feste Werte Katalog) oder Variabel sein (nummerischen Wert) | Bezeichnung, Typ (variabel/attributiv), je nach Typ Verweis auf Einheiten-Katalog mit optionaler Standardeinheit oder auf Merkmal-Katalog, AktivKz | kann über teiFamilieMerkmal in mehreren teiFamilie genutzt werden |
 | **teiFamilieMerkmal** | Ja | Zuordnung, welche Merkmale eine Teile-Familie definiert |  | gehört zu einer teiFamilie und einem teiMerkmal (Kombination eindeutig) |
-| **teiTeilMerkmal** | Ja | Konkreter Wert eines Merkmals bei einem Teil, z.B. Kapazität = 100 µF | je nach Typ des Merkmals Zahlenwert, Text oder Verweis auf Katalogwert | gehört zu einem teiTeil und einem teiMerkmal (Kombination eindeutig); optional Verweis auf teiMerkmalWert |
+| **teiTeilMerkmal** | Ja | Konkreter Wert eines Merkmals bei einem Teil, z.B. Kapazität = 100 µF | je nach Typ des Merkmals Zahlenwert mit gewählter Einheit, Text oder Verweis auf Katalogwert | gehört zu einem teiTeil und einem teiMerkmal (Kombination eindeutig); optional Verweis auf teiMerkmalWert oder teiEinheit |
 | **teiMerkmalKatalog** | Ja | Katalog für attributive Beschreibung | Bezeichnung, AktivKz | kann in mehrere teiMerkmal Tabellen genutzt werden |
 | **teiMerkmalWert** | Ja | Katalogwerte | Wert | bezieht sich immer auf einen teiMerkmalKatalog |
+| **teiEinheitKatalog** | Ja | Einheiten einer Größe, z.B. für die Kapazität pF, nF, µF, mF, F | Bezeichnung, AktivKz | kann in mehreren teiMerkmal genutzt werden |
+| **teiEinheit** | Ja | Einzelne Einheit mit Umrechnung in die Basiseinheit, z.B. µF = 0,000001 F | Bezeichnung, Faktor | bezieht sich immer auf einen teiEinheitKatalog (Bezeichnung je Katalog eindeutig) |
 | **teiLagerort** | Ja | Platz, an dem (verschiedenartige) Teile gelagert werden, z.B. A_O_(B/8) | Bezeichnung, AktivKz |  |
 | **teiBuchung** | Nein | Zu- oder Abgang, der einen Bestand verändert | Buchungsart, Menge, Zeitpunkt, Benutzer, Bemerkung | bezieht sich immer auf teiTeil und teiLagerort |
 | **teiStueckliste** | Ja | Zusammenfassung der Teile für einen bestimmten Reparatur-Vorgang | Bezeichnung, Beschreibung, AktivKz | hat Stücklisten-Positionen |
 | **teiStuecklistePos** | Ja | Einzelnes Teil innerhalb einer Stückliste | Menge | gehört zu einer teiStueckliste und einem teiTeil |
 | **teiLieferant** | Ja | Bezugsquelle für Teile, z.B. SCHUKAT | Name, Kontaktdaten, AktivKz | hat Lieferanten-Artikel |
 | **teiLieferantTeil** | Ja | Angebot eines Lieferanten für ein Teil | Artikelnummer, Einzelpreis | gehört zu einem Lieferanten und einem Teil |
+| **dokArt** | Ja | Art eines Dokuments, z.B. Datenblatt oder Bild | Bezeichnung, IstBild, AktivKz |  |
+| **dokDokument** | Ja | Bild oder PDF-Dokument in der Dokumentenablage | Bezeichnung, DokPfad, Zeitstempel, Benutzer, AktivKz | hat eine dokArt |
+| **dokDok2Tab** | Ja | Zuordnung eines Dokuments zu einem Datensatz einer beliebigen Tabelle | KlasseId (Tabelle, 0 = teiTeil), KlasseKey (Id des Datensatzes) | gehört zu einem dokDokument |
 
 ### ERD Teile-Verwaltung
 
@@ -73,12 +81,19 @@ erDiagram
     teiMerkmalWert |o--o{ teiTeilMerkmal : "ist Katalogwert für"
     teiMerkmalKatalog |o--o{ teiMerkmal : "wird genutzt von"
     teiMerkmalKatalog ||--o{ teiMerkmalWert : "enthält"
+    teiEinheitKatalog |o--o{ teiMerkmal : "wird genutzt von"
+    teiEinheitKatalog ||--o{ teiEinheit : "enthält"
+    teiEinheit |o--o{ teiTeilMerkmal : "ist Einheit für"
+    teiEinheit |o--o{ teiMerkmal : "ist Standardeinheit für"
     teiTeil ||--o{ teiBuchung : "wird gebucht"
     teiLagerort ||--o{ teiBuchung : "wird bebucht"
     teiStueckliste ||--o{ teiStuecklistePos : "hat"
     teiTeil ||--o{ teiStuecklistePos : "wird verwendet in"
     teiLieferant ||--o{ teiLieferantTeil : "bietet an"
     teiTeil ||--o{ teiLieferantTeil : "wird angeboten als"
+    dokArt ||--o{ dokDokument : "ist Art von"
+    dokDokument ||--o{ dokDok2Tab : "wird zugeordnet"
+    teiTeil |o--o{ dokDok2Tab : "hat (KlasseId 0)"
 
     teiTeil {
         int Id PK
@@ -99,7 +114,8 @@ erDiagram
         int Id PK
         string Bezeichnung
         int Typ "variabel oder attributiv"
-        string Einheit "nur variabel"
+        int EinheitKatalogId FK "optional, nur variabel"
+        int StandardEinheitId FK "optional, aus dem Einheiten-Katalog"
         int KatalogId FK "nur attributiv"
         bool AktivKz
     }
@@ -111,6 +127,7 @@ erDiagram
         int TeilId PK, FK
         int MerkmalId PK, FK
         decimal WertZahl "optional, variabel"
+        int EinheitId FK "optional, zu WertZahl"
         string WertText "optional, freier Text"
         int MerkmalWertId FK "optional, attributiv"
     }
@@ -123,6 +140,17 @@ erDiagram
         int Id PK
         int KatalogId FK
         string Wert
+    }
+    teiEinheitKatalog {
+        int Id PK
+        string Bezeichnung
+        bool AktivKz
+    }
+    teiEinheit {
+        int Id PK
+        int KatalogId FK
+        string Bezeichnung
+        decimal Faktor "Umrechnung in die Basiseinheit"
     }
     teiLagerort {
         int Id PK
@@ -164,5 +192,25 @@ erDiagram
         int TeilId FK
         string Artikelnummer
         decimal Einzelpreis
+    }
+    dokDokument {
+        int Id PK
+        int ArtId FK
+        string Bezeichnung
+        string DokPfad "relativ zur Dokumentenablage"
+        datetime Zeitstempel
+        string Benutzer "optional"
+        bool AktivKz
+    }
+    dokArt {
+        int Id PK
+        string Bezeichnung
+        bool IstBild
+        bool AktivKz
+    }
+    dokDok2Tab {
+        int DokumentId PK, FK
+        int KlasseId PK "Tabelle, 0 = teiTeil"
+        int KlasseKey PK "Id des Datensatzes"
     }
 ```

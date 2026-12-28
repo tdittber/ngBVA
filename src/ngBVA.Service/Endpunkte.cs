@@ -14,10 +14,12 @@ public static class Endpunkte
         Familien(api.MapGroup("/familien").WithTags("Familien"));
         Merkmale(api.MapGroup("/merkmale").WithTags("Merkmale"));
         Kataloge(api.MapGroup("/kataloge").WithTags("Kataloge"));
+        EinheitKataloge(api.MapGroup("/einheitkataloge").WithTags("Einheiten-Kataloge"));
         Lagerorte(api.MapGroup("/lagerorte").WithTags("Lagerorte"));
         Buchungen(api.MapGroup("/buchungen").WithTags("Buchungen"));
         Stuecklisten(api.MapGroup("/stuecklisten").WithTags("Stücklisten"));
         Lieferanten(api.MapGroup("/lieferanten").WithTags("Lieferanten"));
+        Dokumente(api.MapGroup("/dokumente").WithTags("Dokumente"));
     }
 
     private static void Teile(RouteGroupBuilder g)
@@ -39,11 +41,15 @@ public static class Endpunkte
 
         g.MapPut("/{id:int}/merkmale/{merkmalId:int}", async (int id, int merkmalId, MerkmalwertEingabe e, MerkmalDienst dienst, CancellationToken ct) =>
         {
-            await dienst.WertSetzenAsync(id, merkmalId, e.Zahl, e.Text, e.MerkmalWertId, ct);
+            await dienst.WertSetzenAsync(id, merkmalId, e.Zahl, e.Text, e.MerkmalWertId, e.EinheitId, ct);
             return Results.NoContent();
         });
         g.MapDelete("/{id:int}/merkmale/{merkmalId:int}", (int id, int merkmalId, BvaDbContext db, CancellationToken ct) =>
             LoeschenAsync(db.TeilMerkmale.Where(m => m.TeilId == id && m.MerkmalId == merkmalId), ct));
+
+        g.MapPost("/{id:int}/dokumente", async (int id, string name, DokumentArt art, HttpRequest anfrage, DokumentDienst dienst, CancellationToken ct, string? benutzer = null) =>
+            Results.Created((string?)null, new NeueId(await dienst.AnlegenAsync(id, name, art, anfrage.Body, benutzer, ct))))
+            .WithSummary("Die Datei steht unverändert im Anfragetext");
 
         g.MapPost("/{id:int}/lieferanten", async (int id, LieferantTeilEingabe e, BvaDbContext db, CancellationToken ct) =>
         {
@@ -52,8 +58,27 @@ public static class Endpunkte
             await db.SaveChangesAsync(ct);
             return Results.Created((string?)null, new NeueId(eintrag.Id));
         });
+        g.MapPut("/{id:int}/lieferanten/{lieferantTeilId:int}", async (int id, int lieferantTeilId, LieferantTeilEingabe e, BvaDbContext db, CancellationToken ct) =>
+        {
+            var eintrag = await db.LieferantTeile.SingleOrDefaultAsync(l => l.TeilId == id && l.Id == lieferantTeilId, ct);
+            if (eintrag is null)
+                return Results.NotFound();
+            (eintrag.LieferantId, eintrag.Artikelnummer, eintrag.Einzelpreis) = (e.LieferantId, e.Artikelnummer, e.Einzelpreis);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
         g.MapDelete("/{id:int}/lieferanten/{lieferantTeilId:int}", (int id, int lieferantTeilId, BvaDbContext db, CancellationToken ct) =>
             LoeschenAsync(db.LieferantTeile.Where(l => l.TeilId == id && l.Id == lieferantTeilId), ct));
+    }
+
+    private static void Dokumente(RouteGroupBuilder g)
+    {
+        g.MapGet("/{id:int}", async (int id, DokumentDienst dienst, CancellationToken ct) =>
+            await dienst.DateiAsync(id, ct) is { } d ? Results.File(d.Datei, d.Typ, d.Name) : Results.NotFound());
+        g.MapPut("/{id:int}", async (int id, DokumentAenderung e, DokumentDienst dienst, CancellationToken ct) =>
+            await dienst.UmbenennenAsync(id, e.Name, ct) ? Results.NoContent() : Results.NotFound());
+        g.MapDelete("/{id:int}", async (int id, DokumentDienst dienst, CancellationToken ct) =>
+            await dienst.DeaktivierenAsync(id, ct) ? Results.NoContent() : Results.NotFound());
     }
 
     private static void Familien(RouteGroupBuilder g)
@@ -69,8 +94,8 @@ public static class Endpunkte
             return await AendernAsync<TeiFamilie>(db, id, e.AktivKz, f => (f.Bezeichnung, f.ParentId) = (Bezeichnung(e.Bezeichnung), e.ParentId), ct);
         });
 
-        g.MapGet("/{id:int}/merkmale", async (int id, MerkmalDienst dienst, CancellationToken ct) =>
-            (await dienst.MerkmaleDerFamilieAsync(id, ct)).Select(MerkmalDto)).WithSummary("Merkmale einschließlich der geerbten");
+        g.MapGet("/{id:int}/merkmale", async (int id, MerkmalDienst dienst, CancellationToken ct, bool nurEigene = false) =>
+            (await dienst.MerkmaleDerFamilieAsync(id, ct, nurEigene)).Select(MerkmalDto)).WithSummary("Merkmale einschließlich der geerbten");
         g.MapPut("/{id:int}/merkmale/{merkmalId:int}", async (int id, int merkmalId, BvaDbContext db, CancellationToken ct) =>
         {
             if (await db.FamilieMerkmale.FindAsync([id, merkmalId], ct) is null)
@@ -88,10 +113,29 @@ public static class Endpunkte
     {
         g.MapGet("", async (BvaDbContext db, CancellationToken ct, bool auchInaktive = false) =>
             (await db.Merkmale.Where(m => auchInaktive || m.AktivKz).OrderBy(m => m.Bezeichnung).ToListAsync(ct)).Select(MerkmalDto));
-        g.MapPost("", (MerkmalNeu e, BvaDbContext db, CancellationToken ct) => AnlegenAsync(db,
-            new TeiMerkmal { Bezeichnung = Bezeichnung(e.Bezeichnung), Typ = e.Typ, Einheit = e.Einheit, KatalogId = e.KatalogId }, ct));
-        g.MapPut("/{id:int}", (int id, MerkmalAenderung e, BvaDbContext db, CancellationToken ct) => AendernAsync<TeiMerkmal>(db, id, e.AktivKz,
-            m => (m.Bezeichnung, m.Einheit) = (Bezeichnung(e.Bezeichnung), e.Einheit), ct));
+        g.MapPost("", async (MerkmalNeu e, BvaDbContext db, CancellationToken ct) =>
+        {
+            await StandardEinheitPruefenAsync(db, e.StandardEinheitId, e.EinheitKatalogId, ct);
+            return await AnlegenAsync(db, new TeiMerkmal
+            {
+                Bezeichnung = Bezeichnung(e.Bezeichnung), Typ = e.Typ, KatalogId = e.KatalogId,
+                EinheitKatalogId = e.EinheitKatalogId, StandardEinheitId = e.StandardEinheitId,
+            }, ct);
+        });
+        g.MapPut("/{id:int}", async (int id, MerkmalAenderung e, BvaDbContext db, CancellationToken ct) =>
+        {
+            if (await db.TeilMerkmale.AnyAsync(t => t.MerkmalId == id && t.Merkmal.EinheitKatalogId != e.EinheitKatalogId, ct))
+                throw new RegelverletzungException("Der Einheiten-Katalog kann nicht mehr geändert werden, weil Teile bereits Werte haben.");
+            await StandardEinheitPruefenAsync(db, e.StandardEinheitId, e.EinheitKatalogId, ct);
+            return await AendernAsync<TeiMerkmal>(db, id, e.AktivKz, m =>
+                (m.Bezeichnung, m.EinheitKatalogId, m.StandardEinheitId) = (Bezeichnung(e.Bezeichnung), e.EinheitKatalogId, e.StandardEinheitId), ct);
+        });
+    }
+
+    private static async Task StandardEinheitPruefenAsync(BvaDbContext db, int? einheitId, int? katalogId, CancellationToken ct)
+    {
+        if (einheitId is not null && !await db.Einheiten.AnyAsync(x => x.Id == einheitId && x.KatalogId == katalogId, ct))
+            throw new RegelverletzungException("Die Standardeinheit muss aus dem Einheiten-Katalog des Merkmals stammen.");
     }
 
     private static void Kataloge(RouteGroupBuilder g)
@@ -115,12 +159,46 @@ public static class Endpunkte
         });
     }
 
+    private static void EinheitKataloge(RouteGroupBuilder g)
+    {
+        g.MapGet("", (BvaDbContext db, CancellationToken ct, bool auchInaktive = false) => db.EinheitKataloge
+            .Where(k => auchInaktive || k.AktivKz).OrderBy(k => k.Bezeichnung)
+            .Select(k => new StammDto(k.Id, k.Bezeichnung, k.AktivKz)).ToListAsync(ct));
+        g.MapPost("", (StammEingabe e, BvaDbContext db, CancellationToken ct) => AnlegenAsync(db,
+            new TeiEinheitKatalog { Bezeichnung = Bezeichnung(e.Bezeichnung), AktivKz = e.AktivKz ?? true }, ct));
+        g.MapPut("/{id:int}", (int id, StammEingabe e, BvaDbContext db, CancellationToken ct) =>
+            AendernAsync<TeiEinheitKatalog>(db, id, e.AktivKz, k => k.Bezeichnung = Bezeichnung(e.Bezeichnung), ct));
+
+        g.MapGet("/{id:int}/einheiten", (int id, BvaDbContext db, CancellationToken ct) => db.Einheiten
+            .Where(x => x.KatalogId == id).OrderBy(x => x.Faktor)
+            .Select(x => new EinheitDto(x.Id, x.Bezeichnung, x.Faktor)).ToListAsync(ct));
+        g.MapPost("/{id:int}/einheiten", async (int id, EinheitEingabe e, BvaDbContext db, CancellationToken ct) =>
+        {
+            if (e.Faktor <= 0)
+                throw new RegelverletzungException("Der Faktor muss größer als 0 sein.");
+            var einheit = new TeiEinheit { KatalogId = id, Bezeichnung = Bezeichnung(e.Bezeichnung), Faktor = e.Faktor };
+            db.Add(einheit);
+            await db.SaveChangesAsync(ct);
+            return Results.Created((string?)null, new NeueId(einheit.Id));
+        });
+        g.MapDelete("/{id:int}/einheiten/{einheitId:int}", async (int id, int einheitId, BvaDbContext db, CancellationToken ct) =>
+        {
+            if (await db.Merkmale.AnyAsync(m => m.StandardEinheitId == einheitId, ct))
+                throw new RegelverletzungException("Die Einheit ist Standardeinheit eines Merkmals und kann nicht gelöscht werden.");
+            if (await db.TeilMerkmale.AnyAsync(t => t.EinheitId == einheitId, ct))
+                throw new RegelverletzungException("Die Einheit wird bei Teilen verwendet und kann nicht gelöscht werden.");
+            return await LoeschenAsync(db.Einheiten.Where(x => x.KatalogId == id && x.Id == einheitId), ct);
+        });
+    }
+
     private static void Lagerorte(RouteGroupBuilder g)
     {
-        g.MapGet("", (BvaDbContext db, CancellationToken ct, string? suche = null, bool auchInaktive = false) =>
+        g.MapGet("", (BvaDbContext db, CancellationToken ct, string? suche = null, bool auchInaktive = false, bool nurLeere = false) =>
         {
             var muster = TeileDienst.Suchmuster(suche ?? "");
+            // Leer heißt: keine Buchung oder über alle Teile ein Bestand von 0.
             return db.Lagerorte.Where(l => (auchInaktive || l.AktivKz) && EF.Functions.ILike(l.Bezeichnung, muster, "\\"))
+                .Where(l => !nurLeere || db.Buchungen.Where(b => b.LagerortId == l.Id).Sum(b => b.Buchungsart == Buchungsart.Zugang ? b.Menge : -b.Menge) == 0)
                 .OrderBy(l => l.Bezeichnung).Select(l => new StammDto(l.Id, l.Bezeichnung, l.AktivKz)).ToListAsync(ct);
         });
         g.MapPost("", (StammEingabe e, BvaDbContext db, CancellationToken ct) => AnlegenAsync(db,
@@ -144,8 +222,6 @@ public static class Endpunkte
             await dienst.UmbuchenAsync(e.TeilId, e.VonLagerortId, e.NachLagerortId, e.Menge, e.Benutzer, e.Bemerkung, ct);
             return Results.NoContent();
         });
-        g.MapDelete("/{id:int}", async (int id, BuchungDienst dienst, CancellationToken ct) =>
-            await dienst.LoeschenAsync(id, ct) ? Results.NoContent() : Results.NotFound());
     }
 
     private static void Stuecklisten(RouteGroupBuilder g)
@@ -170,6 +246,17 @@ public static class Endpunkte
             await db.SaveChangesAsync(ct);
             return Results.Created((string?)null, new NeueId(pos.Id));
         });
+        g.MapPut("/{id:int}/positionen/{posId:int}", async (int id, int posId, PositionEingabe e, BvaDbContext db, CancellationToken ct) =>
+        {
+            if (e.Menge <= 0)
+                throw new RegelverletzungException("Die Menge muss größer als 0 sein.");
+            var pos = await db.StuecklistePositionen.SingleOrDefaultAsync(p => p.StuecklisteId == id && p.Id == posId, ct);
+            if (pos is null)
+                return Results.NotFound();
+            (pos.TeilId, pos.Menge, pos.Position) = (e.TeilId, e.Menge, e.Position);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
         g.MapDelete("/{id:int}/positionen/{posId:int}", (int id, int posId, BvaDbContext db, CancellationToken ct) =>
             LoeschenAsync(db.StuecklistePositionen.Where(p => p.StuecklisteId == id && p.Id == posId), ct));
         g.MapGet("/{id:int}/verfuegbarkeit", async (int id, TeileDienst dienst, CancellationToken ct, int anzahl = 1) =>
@@ -189,7 +276,7 @@ public static class Endpunkte
 
     private static string Bezeichnung(string? wert) => Pflichtfeld.Pruefen(wert, "Bezeichnung");
 
-    private static MerkmalDto MerkmalDto(TeiMerkmal m) => new(m.Id, m.Bezeichnung, m.Typ, m.Einheit, m.KatalogId, m.AktivKz);
+    private static MerkmalDto MerkmalDto(TeiMerkmal m) => new(m.Id, m.Bezeichnung, m.Typ, m.EinheitKatalogId, m.KatalogId, m.AktivKz, m.StandardEinheitId);
 
     private static IResult OderNichtGefunden<T>(T? wert) => wert is null ? Results.NotFound() : Results.Ok(wert);
 
@@ -211,7 +298,7 @@ public static class Endpunkte
         return Results.NoContent();
     }
 
-    /// <summary>Nur für abhängige Entitäten. Stammdaten werden deaktiviert, Buchungen löscht der BuchungDienst.</summary>
+    /// <summary>Nur für abhängige Entitäten. Stammdaten werden deaktiviert, Buchungen bleiben immer erhalten.</summary>
     private static async Task<IResult> LoeschenAsync<T>(IQueryable<T> abfrage, CancellationToken ct) where T : class =>
         await abfrage.ExecuteDeleteAsync(ct) > 0 ? Results.NoContent() : Results.NotFound();
 }

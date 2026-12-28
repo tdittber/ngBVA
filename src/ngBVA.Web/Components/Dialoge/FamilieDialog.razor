@@ -1,0 +1,93 @@
+@inject ServiceClient Client
+
+<PflegeDialog @ref="_dialog" Titel="@(Satz is null ? "Teile-Familie anlegen" : "Teile-Familie ändern")" Laden="LadenAsync" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <label class="es-field"><span class="es-label">Bezeichnung</span><input class="es-input" name="bezeichnung" required autofocus @bind="_bezeichnung" /></label>
+    <label class="es-field">
+        <span class="es-label">Übergeordnete Familie</span>
+        <select class="es-input" name="parent" @bind="_parentId" @bind:after="() => _dialog.AusfuehrenAsync(GeerbteLadenAsync)">
+            <option value="">Keine</option>
+            @foreach (var knoten in _familien)
+            {
+                <option value="@knoten.Familie.Id">@knoten.Eingerueckt</option>
+            }
+        </select>
+    </label>
+    <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
+    <section class="app-abschnitt">
+        <h3 class="es-label">Merkmale</h3>
+        @if (_merkmale.Count == 0)
+        {
+            <div class="es-hint">Es sind noch keine Merkmale angelegt.</div>
+        }
+        <div class="app-spalten">
+            @foreach (var merkmal in _merkmale)
+            {
+                var geerbt = _geerbt.Contains(merkmal.Id);
+                <label class="es-check" @key="merkmal.Id">
+                    <input type="checkbox" name="merkmal-@merkmal.Id" checked="@(geerbt || _gewaehlt.Contains(merkmal.Id))" disabled="@geerbt"
+                           @onchange="e => Waehlen(merkmal.Id, e.Value is true)" />
+                    <span>@merkmal.Bezeichnung @if (geerbt) { <span class="es-hint">geerbt</span> }</span>
+                </label>
+            }
+        </div>
+    </section>
+</PflegeDialog>
+
+@code {
+    private PflegeDialog _dialog = null!;
+    private int? _id;
+    private string _bezeichnung = "";
+    private int? _parentId;
+    private bool _aktiv = true;
+    private List<FamilieKnoten> _familien = [];
+    private List<MerkmalDto> _merkmale = [];
+    private HashSet<int> _gespeichert = [];
+    private HashSet<int> _gewaehlt = [];
+    private HashSet<int> _geerbt = [];
+
+    [Parameter] public FamilieDto? Satz { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    private async Task LadenAsync()
+    {
+        if (Satz is not null)
+        {
+            (_id, _bezeichnung, _parentId, _aktiv) = (Satz.Id, Satz.Bezeichnung, Satz.ParentId, Satz.AktivKz);
+            _gespeichert = await IdsAsync($"api/familien/{_id}/merkmale?nurEigene=true");
+            _gewaehlt = [.. _gespeichert];
+        }
+        _familien = FamilieBaum.Sortieren((await Client.HolenAsync<List<FamilieDto>>("api/familien?auchInaktive=true"))
+            .FindAll(f => f.Id != _id && (f.AktivKz || f.Id == _parentId)));
+        _merkmale = await Client.HolenAsync<List<MerkmalDto>>("api/merkmale");
+        await GeerbteLadenAsync();
+    }
+
+    private async Task GeerbteLadenAsync() =>
+        _geerbt = _parentId is null ? [] : await IdsAsync($"api/familien/{_parentId}/merkmale");
+
+    private async Task<HashSet<int>> IdsAsync(string pfad) =>
+        (await Client.HolenAsync<List<MerkmalDto>>(pfad)).Select(m => m.Id).ToHashSet();
+
+    private void Waehlen(int id, bool gewaehlt)
+    {
+        if (gewaehlt)
+            _gewaehlt.Add(id);
+        else
+            _gewaehlt.Remove(id);
+    }
+
+    private async Task SpeichernAsync()
+    {
+        _id = await Client.SpeichernAsync("api/familien", _id, new FamilieEingabe(_bezeichnung, _parentId, _aktiv));
+        foreach (var id in _gewaehlt.Except(_gespeichert).ToList())
+        {
+            await Client.AendernAsync($"api/familien/{_id}/merkmale/{id}");
+            _gespeichert.Add(id);
+        }
+        foreach (var id in _gespeichert.Except(_gewaehlt).ToList())
+        {
+            await Client.LoeschenAsync($"api/familien/{_id}/merkmale/{id}");
+            _gespeichert.Remove(id);
+        }
+    }
+}

@@ -18,7 +18,7 @@ public class MerkmalTests(Datenbank datenbank)
     public async Task Familie_erbt_Merkmale_ueber_mehrere_Ebenen()
     {
         await using var db = datenbank.Neu();
-        var (bauform, spannung, kapazitaet, fremd) = (Testdaten.Variabel(), Testdaten.Variabel("V"), Testdaten.Variabel(), Testdaten.Variabel());
+        var (bauform, spannung, kapazitaet, fremd) = (Testdaten.Variabel(), Testdaten.Variabel(), Testdaten.Variabel(), Testdaten.Variabel());
         var bauteil = FamilieMit(null, bauform);
         var kondensator = FamilieMit(bauteil, spannung);
         var elko = FamilieMit(kondensator, kapazitaet);
@@ -101,6 +101,28 @@ public class MerkmalTests(Datenbank datenbank)
 
         await Assert.ThrowsAsync<RegelverletzungException>(() => dienst.WertSetzenAsync(teil.Id, merkmal.Id));
         await Assert.ThrowsAsync<RegelverletzungException>(() => dienst.WertSetzenAsync(teil.Id, merkmal.Id, zahl: 1, text: "x"));
+    }
+
+    [Fact]
+    public async Task Merkmal_mit_Einheiten_braucht_Zahl_und_Einheit_aus_dem_eigenen_Katalog()
+    {
+        await using var db = datenbank.Neu();
+        var (eigene, fremde) = (Testdaten.Farad(), Testdaten.Farad());
+        var (mit, ohne) = (Testdaten.Variabel(eigene), Testdaten.Variabel());
+        var teil = Testdaten.Teil(FamilieMit(null, mit, ohne));
+        db.AddRange(teil, fremde);
+        await db.SaveChangesAsync();
+        var dienst = new MerkmalDienst(db);
+
+        await dienst.WertSetzenAsync(teil.Id, mit.Id, zahl: 4.7m, einheitId: eigene.Einheiten[1].Id);
+
+        await using var neu = datenbank.Neu();
+        var wert = await neu.TeilMerkmale.SingleAsync(x => x.TeilId == teil.Id);
+        Assert.Equal((4.7m, eigene.Einheiten[1].Id), (wert.WertZahl!.Value, wert.EinheitId!.Value));
+        await Assert.ThrowsAsync<RegelverletzungException>(() => dienst.WertSetzenAsync(teil.Id, mit.Id, zahl: 1));
+        await Assert.ThrowsAsync<RegelverletzungException>(() => dienst.WertSetzenAsync(teil.Id, mit.Id, text: "x"));
+        await Assert.ThrowsAsync<RegelverletzungException>(() => dienst.WertSetzenAsync(teil.Id, mit.Id, zahl: 1, einheitId: fremde.Einheiten[0].Id));
+        await Assert.ThrowsAsync<RegelverletzungException>(() => dienst.WertSetzenAsync(teil.Id, ohne.Id, zahl: 1, einheitId: eigene.Einheiten[0].Id));
     }
 
     [Fact]

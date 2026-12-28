@@ -482,3 +482,6 @@ $RECYCLE.BIN/
 *.swp
 
 __ALT__/
+
+# EsDesign-Paket fuer den Container-Build
+!pakete/*.nupkg

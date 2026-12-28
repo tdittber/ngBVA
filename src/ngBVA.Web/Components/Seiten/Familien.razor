@@ -1,0 +1,13 @@
+@page "/stammdaten/familien"
+@inject ServiceClient Client
+
+<StammListe T="FamilieKnoten" Titel="Teile-Familien" NeuText="Neue Teile-Familie" SuchText="x => x.Familie.Bezeichnung" IstAktiv="x => x.Familie.AktivKz" Laden="LadenAsync">
+    <Kopf><th>Bezeichnung</th></Kopf>
+    <Zeile Context="x"><td>@x.Eingerueckt</td></Zeile>
+    <Dialog Context="d"><FamilieDialog Satz="d.Satz?.Familie" Geschlossen="d.Geschlossen" /></Dialog>
+</StammListe>
+
+@code {
+    private async Task<List<FamilieKnoten>> LadenAsync(bool auchInaktive) =>
+        FamilieBaum.Sortieren(await Client.HolenAsync<List<FamilieDto>>($"api/familien?auchInaktive={auchInaktive}"));
+}

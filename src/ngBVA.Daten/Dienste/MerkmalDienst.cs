@@ -6,14 +6,14 @@ namespace ngBVA.Daten.Dienste;
 public class MerkmalDienst(BvaDbContext db)
 {
     /// <summary>Aktive Merkmale der Familie einschließlich der von übergeordneten Familien geerbten.</summary>
-    public async Task<List<TeiMerkmal>> MerkmaleDerFamilieAsync(int familieId, CancellationToken ct = default)
+    public async Task<List<TeiMerkmal>> MerkmaleDerFamilieAsync(int familieId, CancellationToken ct = default, bool nurEigene = false)
     {
         // Es gibt nur wenige Familien, deshalb wird die Hierarchie im Speicher aufgelöst.
         var parents = await db.Familien.ToDictionaryAsync(f => f.Id, f => f.ParentId, ct);
         var linie = new HashSet<int>();
         // Add liefert bei einem Zyklus false und beendet damit die Schleife.
         for (int? id = familieId; id is { } aktuell && linie.Add(aktuell);)
-            id = parents.GetValueOrDefault(aktuell);
+            id = nurEigene ? null : parents.GetValueOrDefault(aktuell);
 
         return await db.Merkmale.Aktive()
             .Where(m => db.FamilieMerkmale.Any(fm => fm.MerkmalId == m.Id && linie.Contains(fm.FamilieId)))
@@ -30,7 +30,7 @@ public class MerkmalDienst(BvaDbContext db)
             .ToListAsync(ct);
 
     public async Task WertSetzenAsync(int teilId, int merkmalId, decimal? zahl = null, string? text = null,
-        int? merkmalWertId = null, CancellationToken ct = default)
+        int? merkmalWertId = null, int? einheitId = null, CancellationToken ct = default)
     {
         var teil = await db.Teile.FindAsync([teilId], ct)
             ?? throw new RegelverletzungException($"Teil {teilId} ist nicht vorhanden.");
@@ -39,11 +39,17 @@ public class MerkmalDienst(BvaDbContext db)
 
         if (merkmal.Typ == MerkmalTyp.Attributiv)
         {
-            if (zahl is not null || text is not null || merkmalWertId is null
+            if (zahl is not null || text is not null || einheitId is not null || merkmalWertId is null
                 || !await db.MerkmalWerte.AnyAsync(w => w.Id == merkmalWertId && w.KatalogId == merkmal.KatalogId, ct))
                 throw new RegelverletzungException($"'{merkmal.Bezeichnung}' braucht einen Wert aus seinem Katalog.");
         }
-        else if (merkmalWertId is not null || zahl is null == text is null)
+        else if (merkmal.EinheitKatalogId is { } einheitKatalogId)
+        {
+            if (zahl is null || text is not null || merkmalWertId is not null
+                || !await db.Einheiten.AnyAsync(e => e.Id == einheitId && e.KatalogId == einheitKatalogId, ct))
+                throw new RegelverletzungException($"'{merkmal.Bezeichnung}' braucht eine Zahl und eine Einheit aus seinem Einheiten-Katalog.");
+        }
+        else if (merkmalWertId is not null || einheitId is not null || zahl is null == text is null)
         {
             throw new RegelverletzungException($"'{merkmal.Bezeichnung}' braucht genau eine Zahl oder einen Text.");
         }
@@ -51,7 +57,7 @@ public class MerkmalDienst(BvaDbContext db)
         var eintrag = await db.TeilMerkmale.FindAsync([teilId, merkmalId], ct);
         if (eintrag is null)
             db.TeilMerkmale.Add(eintrag = new TeiTeilMerkmal { TeilId = teilId, MerkmalId = merkmalId });
-        (eintrag.WertZahl, eintrag.WertText, eintrag.MerkmalWertId) = (zahl, text, merkmalWertId);
+        (eintrag.WertZahl, eintrag.WertText, eintrag.MerkmalWertId, eintrag.EinheitId) = (zahl, text, merkmalWertId, einheitId);
         await db.SaveChangesAsync(ct);
     }
 }

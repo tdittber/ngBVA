@@ -1,0 +1,391 @@
+/* Nur Anordnung. Farben und Formen kommen aus EsDesign.Web. */
+
+body {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+}
+
+.app-rahmen {
+    display: grid;
+    grid-template-columns: 230px minmax(0, 1fr);
+    flex: 1;
+    min-height: 0;
+}
+
+.app-navigation {
+    padding: 4px 10px;
+    overflow: auto;
+    background: var(--es-white);
+    border-right: 1px solid var(--es-line);
+}
+
+.app-register {
+    border-bottom: 1px solid var(--es-line);
+}
+
+.app-register-kopf {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 46px;
+    margin: 4px 0;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--es-radius-input);
+    background: none;
+    color: var(--es-primary);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--es-normal), color var(--es-normal);
+}
+
+.app-register-kopf:hover {
+    background: var(--es-light);
+}
+
+.app-offen > .app-register-kopf {
+    background: var(--es-primary);
+    color: var(--es-white);
+}
+
+.app-register-kopf svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.app-register-kopf .app-register-pfeil {
+    width: 16px;
+    height: 16px;
+    margin-left: auto;
+    transition: transform 280ms ease;
+}
+
+.app-offen .app-register-pfeil {
+    transform: rotate(90deg);
+}
+
+/* Die Zeilenhöhe gleitet zwischen 0 und Inhaltshöhe. Geschlossen ist der Inhalt auch per Tastatur nicht erreichbar. */
+.app-register-inhalt {
+    display: grid;
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    transition: grid-template-rows 280ms ease, visibility 280ms;
+}
+
+.app-offen > .app-register-inhalt {
+    grid-template-rows: 1fr;
+    visibility: visible;
+}
+
+.app-register-inhalt > div {
+    min-height: 0;
+    overflow: hidden;
+}
+
+.app-register-inhalt a {
+    margin: 2px 2px 2px 14px;
+}
+
+.app-register-inhalt a:focus-visible {
+    outline-offset: -2px;
+}
+
+.app-register-inhalt a:last-child {
+    margin-bottom: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .app-register-kopf,
+    .app-register-kopf .app-register-pfeil,
+    .app-register-inhalt {
+        transition: none;
+    }
+}
+
+.app-inhalt {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+    padding: 18px 20px;
+}
+
+.app-inhalt h1 {
+    margin: 0;
+}
+
+.app-suche {
+    width: 280px;
+}
+
+.app-rechts {
+    margin-left: auto;
+}
+
+.app-aktion {
+    width: 1%;
+    white-space: nowrap;
+}
+
+.app-spalten {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 14px;
+}
+
+.app-abschnitt {
+    display: grid;
+    gap: 10px;
+    padding-top: 14px;
+    border-top: 1px solid var(--es-line);
+}
+
+.app-abschnitt h3 {
+    margin: 0;
+}
+
+.app-eingabezeile {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 10px;
+}
+
+.app-eingabezeile > .es-field {
+    flex: 1 1 110px;
+}
+
+.app-zahl-einheit {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 100px;
+    gap: 6px;
+}
+
+.app-treffer {
+    display: grid;
+    max-height: 180px;
+    overflow: auto;
+    border: 1px solid var(--es-line);
+    border-radius: var(--es-radius-input);
+}
+
+.app-filter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 10px 14px;
+}
+
+.app-filter > .es-field {
+    flex: 0 1 200px;
+}
+
+.app-filter > .es-field:has(.app-von-bis) {
+    flex-basis: 250px;
+}
+
+.app-von-bis {
+    display: grid;
+    grid-template-columns: 1fr 1fr 74px;
+    gap: 6px;
+}
+
+.app-von-bis > .es-input {
+    min-width: 0;
+}
+
+.app-teile {
+    flex: 0 1 auto;
+    min-height: 150px;
+}
+
+.app-detail-karten tbody tr,
+.app-teile tbody tr {
+    cursor: pointer;
+}
+
+.app-detail-karten tbody tr:focus-visible,
+.app-teile tbody tr:focus-visible {
+    outline-offset: -2px;
+}
+
+.es-table tbody tr.app-gewaehlt {
+    background: var(--es-accent);
+}
+
+.app-detail {
+    display: grid;
+    flex: 0 0 auto;
+    gap: 10px;
+    min-height: 0;
+    max-height: 45%;
+    overflow: auto;
+    padding-top: 12px;
+    border-top: 1px solid var(--es-line);
+}
+
+.app-detail h2,
+.app-detail h3 {
+    margin: 0;
+}
+
+.app-detail-karten {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+    gap: 12px;
+}
+
+.app-detail-karten > .es-card {
+    padding: 12px;
+    display: grid;
+    align-content: start;
+    gap: 8px;
+    min-width: 0;
+    overflow: auto;
+}
+
+.app-detail-karten th,
+.app-detail-karten td {
+    padding-inline: 6px;
+}
+
+/* Kopf über die ganze Kartenbreite, wie bei den Dialogen. Die negativen Ränder heben den Innenabstand der Karte auf. */
+.app-detail-karten > .es-card > .es-card-title {
+    margin: -12px -12px 4px;
+    padding: 8px 12px;
+    background: var(--es-primary);
+    border-bottom: 3px solid var(--es-accent);
+    color: var(--es-white);
+}
+
+.app-detail-kopf {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.app-hauptbild {
+    display: block;
+    flex: none;
+    border-radius: var(--es-radius-input);
+}
+
+.app-hauptbild img {
+    display: block;
+    max-width: 260px;
+    max-height: 130px;
+    border: 1px solid var(--es-line);
+    border-radius: var(--es-radius-input);
+    background: var(--es-white);
+}
+
+.app-umschalter > button {
+    min-height: 24px;
+    padding: 0 10px;
+    font-size: 12px;
+}
+
+.app-vorschau {
+    width: 64px;
+}
+
+.app-vorschau img {
+    display: block;
+    width: 56px;
+    height: 42px;
+    object-fit: cover;
+    border-radius: var(--es-radius-item);
+}
+
+.app-detail-karten td a {
+    color: var(--es-primary);
+    font-weight: 600;
+}
+
+.app-datei {
+    height: auto;
+    padding-block: 7px;
+}
+
+.app-kartenaktionen {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.app-links {
+    justify-self: start;
+}
+
+.app-tipp {
+    position: fixed;
+    z-index: 10;
+    max-width: 320px;
+    pointer-events: none;
+}
+
+.app-tipp dl {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 4px 14px;
+    margin: 6px 0 0;
+}
+
+.app-tipp dd {
+    margin: 0;
+    font-weight: 600;
+}
+
+/* Spaltenüberschriften heben sich von den Zeilen ab. Deckend, weil sie beim Rollen stehen bleiben. */
+.es-table th {
+    background: color-mix(in srgb, var(--es-primary) 10%, var(--es-white));
+    color: var(--es-primary);
+}
+
+.app-detail-karten th:first-child {
+    border-top-left-radius: var(--es-radius-item);
+}
+
+.app-detail-karten th:last-child {
+    border-top-right-radius: var(--es-radius-item);
+}
+
+#blazor-error-ui {
+    display: none;
+    position: fixed;
+    inset: auto 20px 20px;
+}
+
+@media (max-width: 760px) {
+    body {
+        height: auto;
+    }
+
+    .app-rahmen {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .app-navigation {
+        border-right: 0;
+        border-bottom: 1px solid var(--es-line);
+    }
+
+    .app-suche {
+        width: 100%;
+    }
+
+    .app-detail {
+        max-height: none;
+    }
+}

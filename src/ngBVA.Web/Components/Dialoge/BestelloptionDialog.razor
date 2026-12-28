@@ -1,0 +1,46 @@
+@inject ServiceClient Client
+
+<PflegeDialog Titel="@(Satz is null ? "Bestelloption anlegen" : "Bestelloption ändern")" Laden="LadenAsync" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <label class="es-field">
+        <span class="es-label">Lieferant</span>
+        <select class="es-input" name="lieferant" required autofocus @bind="_lieferantId">
+            <option value="">Bitte wählen</option>
+            @foreach (var lieferant in _lieferanten)
+            {
+                <option value="@lieferant.Id">@lieferant.Name</option>
+            }
+        </select>
+        <span class="es-hint">Neue Lieferanten legst du unter „Stammdaten“ an.</span>
+    </label>
+    <label class="es-field"><span class="es-label">Artikelnummer</span><input class="es-input" name="artikelnummer" @bind="_artikelnummer" /></label>
+    <label class="es-field"><span class="es-label">Einzelpreis (€)</span><input class="es-input" type="number" name="preis" min="0" step="any" required @bind="_preis" /></label>
+</PflegeDialog>
+
+@code {
+    private List<LieferantDto> _lieferanten = [];
+    private int? _lieferantId;
+    private string? _artikelnummer;
+    private decimal? _preis;
+
+    [Parameter, EditorRequired] public int TeilId { get; set; }
+    [Parameter] public TeilLieferantZeile? Satz { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    private async Task LadenAsync()
+    {
+        if (Satz is not null)
+            // Die Division entfernt Nullen am Ende, sonst stünde 7,0500 im Feld.
+            (_lieferantId, _artikelnummer, _preis) = (Satz.LieferantId, Satz.Artikelnummer, Satz.Einzelpreis / 1.0000000000000000000000000000m);
+        _lieferanten = await Client.HolenAsync<List<LieferantDto>>("api/lieferanten");
+    }
+
+    private Task SpeichernAsync()
+    {
+        if (_lieferantId is not { } lieferantId)
+            throw new ServiceFehler("Bitte einen Lieferanten wählen.");
+        if (_preis is not { } preis)
+            throw new ServiceFehler("Bitte einen Einzelpreis eingeben.");
+        var artikelnummer = string.IsNullOrWhiteSpace(_artikelnummer) ? null : _artikelnummer.Trim();
+        return Client.SpeichernAsync($"api/teile/{TeilId}/lieferanten", Satz?.Id, new LieferantTeilEingabe(lieferantId, artikelnummer, preis));
+    }
+}

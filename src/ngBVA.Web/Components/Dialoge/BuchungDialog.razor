@@ -1,0 +1,89 @@
+@inject ServiceClient Client
+@inject Sitzung Sitzung
+
+<PflegeDialog Titel="@($"{Detail.Teil.Bezeichnung} buchen")" SpeichernText="@(_art == Buchungsart.Zugang ? "Einbuchen" : "Ausbuchen")" Laden="LadenAsync" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <div class="es-segmented app-links" role="group" aria-label="Buchungsart">
+        <button type="button" name="zugang" aria-pressed="@Gedrueckt(Buchungsart.Zugang)" @onclick="() => ArtWaehlen(Buchungsart.Zugang)">Einbuchen</button>
+        <button type="button" name="abgang" aria-pressed="@Gedrueckt(Buchungsart.Abgang)" disabled="@(Detail.Bestaende.Count == 0)" @onclick="() => ArtWaehlen(Buchungsart.Abgang)">Ausbuchen</button>
+    </div>
+    <label class="es-field">
+        <span class="es-label">Lagerort</span>
+        <select class="es-input" name="lagerort" required @bind="_lagerortId">
+            <option value="">Bitte wählen</option>
+            @foreach (var ort in Auswahl())
+            {
+                <option value="@ort.Id">@ort.Text</option>
+            }
+        </select>
+        @if (_art == Buchungsart.Abgang)
+        {
+            <span class="es-hint">Es stehen nur Lagerorte mit Bestand dieses Teils zur Auswahl.</span>
+        }
+    </label>
+    @if (_art == Buchungsart.Zugang)
+    {
+        <label class="es-check"><input type="checkbox" name="nur-leere" @bind="_nurLeere" @bind:after="AuswahlPruefen" /> Nur leere Lagerorte anzeigen</label>
+    }
+    <label class="es-field"><span class="es-label">Menge</span><input class="es-input" type="number" name="menge" min="0" step="any" required autofocus @bind="_menge" /></label>
+    <label class="es-field"><span class="es-label">Benutzer</span><input class="es-input" name="benutzer" required @bind="_benutzer" /></label>
+    <label class="es-field"><span class="es-label">Bemerkung</span><input class="es-input" name="bemerkung" @bind="_bemerkung" /></label>
+</PflegeDialog>
+
+@code {
+    private Buchungsart _art = Buchungsart.Zugang;
+    private List<StammDto> _alle = [];
+    private List<StammDto> _leere = [];
+    private int? _lagerortId;
+    private bool _nurLeere;
+    private decimal? _menge;
+    private string _benutzer = "";
+    private string? _bemerkung;
+
+    [Parameter, EditorRequired] public TeilDetail Detail { get; set; } = null!;
+    /// <summary>Vorbelegter Lagerort.</summary>
+    [Parameter] public int? LagerortId { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    private async Task LadenAsync()
+    {
+        (_lagerortId, _benutzer) = (LagerortId, Sitzung.Benutzer);
+        _alle = await Client.HolenAsync<List<StammDto>>("api/lagerorte");
+        _leere = await Client.HolenAsync<List<StammDto>>("api/lagerorte?nurLeere=true");
+    }
+
+    private IEnumerable<(int Id, string Text)> Auswahl()
+    {
+        if (_art == Buchungsart.Abgang)
+            return Detail.Bestaende.Select(b => (b.LagerortId, MitBestand(b.Lagerort, b.Menge)));
+        return (_nurLeere ? _leere : _alle).Select(l =>
+            (l.Id, Detail.Bestaende.Find(b => b.LagerortId == l.Id) is { } b ? MitBestand(l.Bezeichnung, b.Menge) : l.Bezeichnung));
+    }
+
+    private static string MitBestand(string lagerort, decimal menge) => $"{lagerort} (Bestand {ZahlEingabe.Anzeigen(menge)})";
+
+    private string Gedrueckt(Buchungsart art) => art == _art ? "true" : "false";
+
+    private void ArtWaehlen(Buchungsart art)
+    {
+        _art = art;
+        AuswahlPruefen();
+    }
+
+    // Ein Lagerort, der nicht mehr zur Auswahl steht, darf nicht unbemerkt gebucht werden.
+    private void AuswahlPruefen()
+    {
+        if (!Auswahl().Any(o => o.Id == _lagerortId))
+            _lagerortId = null;
+    }
+
+    private async Task SpeichernAsync()
+    {
+        if (_lagerortId is not { } lagerortId)
+            throw new ServiceFehler("Bitte einen Lagerort wählen.");
+        if (_menge is not { } menge)
+            throw new ServiceFehler("Bitte eine Menge eingeben.");
+        await Client.AnlegenAsync("api/buchungen", new BuchungEingabe(Detail.Teil.Id, lagerortId, _art, menge, _benutzer.Trim(),
+            string.IsNullOrWhiteSpace(_bemerkung) ? null : _bemerkung.Trim()));
+        Sitzung.Benutzer = _benutzer.Trim();
+    }
+}

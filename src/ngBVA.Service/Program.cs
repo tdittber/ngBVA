@@ -9,6 +9,9 @@ builder.Services.AddDbContext<BvaDbContext>((sp, o) => o.UseNpgsql(
     sp.GetRequiredService<IConfiguration>().GetConnectionString("Ngbva")
     ?? throw new InvalidOperationException("ConnectionStrings:Ngbva fehlt.")));
 builder.Services.AddScoped<BuchungDienst>();
+builder.Services.AddScoped<DokumentDienst>();
+builder.Services.AddSingleton(sp => new DokumentAblage(sp.GetRequiredService<IConfiguration>()["Dokumente:Pfad"]
+    ?? throw new InvalidOperationException("Dokumente:Pfad fehlt.")));
 builder.Services.AddScoped<FamilieDienst>();
 builder.Services.AddScoped<MerkmalDienst>();
 builder.Services.AddScoped<TeileDienst>();

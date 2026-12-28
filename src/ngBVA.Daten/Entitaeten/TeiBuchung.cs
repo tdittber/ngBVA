@@ -1,13 +1,4 @@
-using System.Text.Json.Serialization;
-
 namespace ngBVA.Daten.Entitaeten;
-
-[JsonConverter(typeof(JsonStringEnumConverter<Buchungsart>))]
-public enum Buchungsart
-{
-    Zugang = 1,
-    Abgang = 2,
-}
 
 /// <summary>Bewegungsdaten. Die Menge ist immer positiv, die Richtung gibt die Buchungsart vor.</summary>
 public class TeiBuchung

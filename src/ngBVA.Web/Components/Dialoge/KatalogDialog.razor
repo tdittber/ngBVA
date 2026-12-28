@@ -1,0 +1,72 @@
+@inject ServiceClient Client
+
+<PflegeDialog Titel="@(Satz is null ? "Merkmal-Katalog anlegen" : "Merkmal-Katalog ändern")" Laden="LadenAsync" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <label class="es-field"><span class="es-label">Bezeichnung</span><input class="es-input" name="bezeichnung" required autofocus @bind="_bezeichnung" /></label>
+    <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
+    <section class="app-abschnitt">
+        <h3 class="es-label">Werte</h3>
+        @if (_werte.Count + _neueWerte.Count > 0)
+        {
+            <div class="es-table-frame">
+                <table class="es-table">
+                    <tbody>
+                        @foreach (var wert in _werte)
+                        {
+                            <tr><td>@wert.Wert</td><td class="app-aktion"></td></tr>
+                        }
+                        @foreach (var wert in _neueWerte)
+                        {
+                            <tr><td>@wert</td><td class="app-aktion"><button type="button" class="es-button es-button-compact" @onclick="() => _neueWerte.Remove(wert)">Entfernen</button></td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        <div class="app-eingabezeile">
+            <label class="es-field"><span class="es-label">Neuer Wert</span><input class="es-input" name="neuer-wert" @bind="_neuerWert" @bind:event="oninput" /></label>
+            <button type="button" class="es-button" data-aktion="wert-hinzu" @onclick="Hinzufuegen">Hinzufügen</button>
+        </div>
+        <div class="es-hint">Gespeicherte Werte können nicht gelöscht werden.</div>
+    </section>
+</PflegeDialog>
+
+@code {
+    private int? _id;
+    private string _bezeichnung = "";
+    private bool _aktiv = true;
+    private string _neuerWert = "";
+    private List<KatalogwertDto> _werte = [];
+    private readonly List<string> _neueWerte = [];
+
+    [Parameter] public StammDto? Satz { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    private async Task LadenAsync()
+    {
+        if (Satz is null)
+            return;
+        (_id, _bezeichnung, _aktiv) = (Satz.Id, Satz.Bezeichnung, Satz.AktivKz);
+        _werte = await Client.HolenAsync<List<KatalogwertDto>>($"api/kataloge/{_id}/werte");
+    }
+
+    private void Hinzufuegen()
+    {
+        var wert = _neuerWert.Trim();
+        if (wert.Length > 0 && !_neueWerte.Contains(wert) && _werte.TrueForAll(w => w.Wert != wert))
+            _neueWerte.Add(wert);
+        _neuerWert = "";
+    }
+
+    private async Task SpeichernAsync()
+    {
+        Hinzufuegen();
+        _id = await Client.SpeichernAsync("api/kataloge", _id, new StammEingabe(_bezeichnung, _aktiv));
+        while (_neueWerte.Count > 0)
+        {
+            // Erst nach Erfolg verschieben, damit ein zweiter Versuch nichts doppelt anlegt.
+            var wert = _neueWerte[0];
+            _werte.Add(new(await Client.AnlegenAsync($"api/kataloge/{_id}/werte", new KatalogwertEingabe(wert)), wert));
+            _neueWerte.RemoveAt(0);
+        }
+    }
+}

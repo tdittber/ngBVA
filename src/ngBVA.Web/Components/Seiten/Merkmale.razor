@@ -1,0 +1,23 @@
+@page "/stammdaten/merkmale"
+@inject ServiceClient Client
+
+<StammListe T="MerkmalDto" Titel="Merkmale" NeuText="Neues Merkmal" SuchText="x => x.Bezeichnung" IstAktiv="x => x.AktivKz" Laden="LadenAsync">
+    <Kopf><th>Bezeichnung</th><th>Typ</th><th>Einheiten</th><th>Katalog</th></Kopf>
+    <Zeile Context="x"><td>@x.Bezeichnung</td><td>@x.Typ</td><td>@(x.EinheitKatalogId is { } e ? _einheiten.GetValueOrDefault(e) : null)</td><td>@(x.KatalogId is { } id ? _kataloge.GetValueOrDefault(id) : null)</td></Zeile>
+    <Dialog Context="d"><MerkmalDialog Satz="d.Satz" Geschlossen="d.Geschlossen" /></Dialog>
+</StammListe>
+
+@code {
+    private Dictionary<int, string> _kataloge = [];
+    private Dictionary<int, string> _einheiten = [];
+
+    private async Task<List<MerkmalDto>> LadenAsync(bool auchInaktive)
+    {
+        _kataloge = await NamenAsync("kataloge");
+        _einheiten = await NamenAsync("einheitkataloge");
+        return await Client.HolenAsync<List<MerkmalDto>>($"api/merkmale?auchInaktive={auchInaktive}");
+    }
+
+    private async Task<Dictionary<int, string>> NamenAsync(string pfad) =>
+        (await Client.HolenAsync<List<StammDto>>($"api/{pfad}?auchInaktive=true")).ToDictionary(k => k.Id, k => k.Bezeichnung);
+}

@@ -15,10 +15,23 @@ public class TeiTeilMerkmal
     public TeiTeil Teil { get; set; } = null!;
     public int MerkmalId { get; set; }
     public TeiMerkmal Merkmal { get; set; } = null!;
+    /// <summary>Zahl in der gewählten Einheit, so wie sie eingegeben wurde.</summary>
     public decimal? WertZahl { get; set; }
+    public int? EinheitId { get; set; }
+    public TeiEinheit? Einheit { get; set; }
     public string? WertText { get; set; }
     public int? MerkmalWertId { get; set; }
     public TeiMerkmalWert? MerkmalWert { get; set; }
+}
+
+public class TeiEinheit
+{
+    public int Id { get; set; }
+    public int KatalogId { get; set; }
+    public TeiEinheitKatalog Katalog { get; set; } = null!;
+    public required string Bezeichnung { get; set; }
+    /// <summary>Umrechnung in die Basiseinheit des Katalogs, z.B. 0,000001 für µF bei der Basis F.</summary>
+    public decimal Faktor { get; set; }
 }
 
 /// <summary>Katalogwert. Hat kein AktivKz und kann nicht gelöscht werden.</summary>

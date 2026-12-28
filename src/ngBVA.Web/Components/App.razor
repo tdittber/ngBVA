@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <link rel="stylesheet" href="@Assets["_content/EsDesign.Web/es-design.css"]" />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <link rel="icon" href="data:," />
+    <ImportMap />
+    <HeadOutlet @rendermode="_modus" />
+</head>
+<body>
+    <Routes @rendermode="_modus" />
+    <script>
+        window.esDialogOeffnen = dialog => dialog.showModal();
+    </script>
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
+</body>
+</html>
+
+@code {
+    // Ohne Vorab-Rendern, sonst würde jede Seite ihre Daten zweimal laden.
+    private static readonly InteractiveServerRenderMode _modus = new(prerender: false);
+}
