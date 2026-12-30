@@ -1,13 +1,20 @@
 @page "/stammdaten/familien"
 @inject ServiceClient Client
 
-<StammListe T="FamilieKnoten" Titel="Teile-Familien" NeuText="Neue Teile-Familie" SuchText="x => x.Familie.Bezeichnung" IstAktiv="x => x.Familie.AktivKz" Laden="LadenAsync">
-    <Kopf><th>Bezeichnung</th></Kopf>
-    <Zeile Context="x"><td>@x.Eingerueckt</td></Zeile>
+<StammListe T="FamilieKnoten" Spalten="_spalten" Ordnen="Ordnen" Titel="Teile-Familien" NeuText="Neue Teile-Familie" SuchText="x => x.Familie.Bezeichnung" IstAktiv="x => x.Familie.AktivKz" Laden="LadenAsync">
     <Dialog Context="d"><FamilieDialog Satz="d.Satz?.Familie" Geschlossen="d.Geschlossen" /></Dialog>
 </StammListe>
 
 @code {
+    private static readonly Spalte<FamilieKnoten>[] _spalten =
+    [
+        new("Bezeichnung", x => x.Eingerueckt),
+    ];
+
     private async Task<List<FamilieKnoten>> LadenAsync(bool auchInaktive) =>
         FamilieBaum.Sortieren(await Client.HolenAsync<List<FamilieDto>>($"api/familien?auchInaktive={auchInaktive}"));
+
+    // Der Baum bleibt erhalten, sortiert wird innerhalb jeder Ebene.
+    private static List<FamilieKnoten> Ordnen(List<FamilieKnoten> knoten, bool absteigend) =>
+        FamilieBaum.Sortieren(knoten.ConvertAll(k => k.Familie), absteigend);
 }

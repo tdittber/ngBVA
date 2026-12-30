@@ -55,6 +55,85 @@ public class BestandTests(Datenbank datenbank)
         Assert.Equal(3, await db.Buchungen.CountAsync(x => x.TeilId == teil.Id));
     }
 
+    private async Task<(int? Ort, DateTime? AmTeil, int? Teil, DateTime? AmOrt)> LetzteAsync(TeiTeil teil, TeiLagerort ort)
+    {
+        await using var db = datenbank.Neu();
+        var t = await db.Teile.SingleAsync(x => x.Id == teil.Id);
+        var l = await db.Lagerorte.SingleAsync(x => x.Id == ort.Id);
+        return (t.LetzterLagerortId, t.LetzteBuchungAm, l.LetztesTeilId, l.LetzteBuchungAm);
+    }
+
+    private async Task<Buchungsart?> LetzteArtAsync(TeiTeil teil)
+    {
+        await using var db = datenbank.Neu();
+        return (await db.Teile.SingleAsync(x => x.Id == teil.Id)).LetzteBuchungsart;
+    }
+
+    [Fact]
+    public async Task Trigger_merkt_sich_die_letzte_Buchung()
+    {
+        var (db, teil, a, b) = await AufbauAsync();
+        Assert.Equal((null, null, null, null), await LetzteAsync(teil, a));
+        Assert.Null(await LetzteArtAsync(teil));
+
+        var dienst = new BuchungDienst(db);
+        await dienst.BuchenAsync(teil.Id, a.Id, Buchungsart.Zugang, 10, "test");
+        await dienst.BuchenAsync(teil.Id, b.Id, Buchungsart.Zugang, 10, "test");
+        Assert.Equal(Buchungsart.Zugang, await LetzteArtAsync(teil));
+        var id = await dienst.BuchenAsync(teil.Id, a.Id, Buchungsart.Abgang, 1, "test");
+        await using var neu = datenbank.Neu();
+        var zeitpunkt = (await neu.Buchungen.SingleAsync(x => x.Id == id)).Zeitpunkt;
+        Assert.Equal((a.Id, zeitpunkt, teil.Id, zeitpunkt), await LetzteAsync(teil, a));
+        Assert.Equal(Buchungsart.Abgang, await LetzteArtAsync(teil));
+
+        // In beide Richtungen, damit die Reihenfolge nicht zufällig stimmt.
+        await dienst.UmbuchenAsync(teil.Id, a.Id, b.Id, 1, "test");
+        Assert.Equal(b.Id, (await LetzteAsync(teil, b)).Ort);
+        Assert.Equal(Buchungsart.Zugang, await LetzteArtAsync(teil));
+        await dienst.UmbuchenAsync(teil.Id, b.Id, a.Id, 1, "test");
+        Assert.Equal(a.Id, (await LetzteAsync(teil, a)).Ort);
+    }
+
+    [Fact]
+    public async Task Trigger_laesst_eine_spaetere_Buchung_stehen()
+    {
+        var (db, teil, a, b) = await AufbauAsync();
+        var spaeter = new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc);
+        foreach (var (ort, zeitpunkt) in new[] { (a, spaeter), (b, spaeter.AddDays(-1)) })
+        {
+            db.Buchungen.Add(new() { TeilId = teil.Id, LagerortId = ort.Id, Buchungsart = Buchungsart.Zugang, Menge = 1, Zeitpunkt = zeitpunkt, Benutzer = "test" });
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal((a.Id, spaeter, teil.Id, spaeter), await LetzteAsync(teil, a));
+        Assert.Equal((a.Id, spaeter, teil.Id, spaeter.AddDays(-1)), await LetzteAsync(teil, b));
+    }
+
+    [Fact]
+    public async Task Gegenlaeufige_Umbuchungen_blockieren_sich_nicht()
+    {
+        var (db, teil, a, b) = await AufbauAsync();
+        var anderes = Testdaten.Teil();
+        db.Add(anderes);
+        await db.SaveChangesAsync();
+        var dienst = new BuchungDienst(db);
+        await dienst.BuchenAsync(teil.Id, a.Id, Buchungsart.Zugang, 100, "test");
+        await dienst.BuchenAsync(anderes.Id, b.Id, Buchungsart.Zugang, 100, "test");
+
+        async Task Umbuchen(int teilId, int von, int nach)
+        {
+            await using var eigene = datenbank.Neu();
+            for (var i = 0; i < 50; i++)
+                await new BuchungDienst(eigene).UmbuchenAsync(teilId, von, nach, 1, "test");
+        }
+        async Task Einbuchen()
+        {
+            await using var eigene = datenbank.Neu();
+            for (var i = 0; i < 50; i++)
+                await new BuchungDienst(eigene).BuchenAsync(teil.Id, i % 2 == 0 ? a.Id : b.Id, Buchungsart.Zugang, 1, "test");
+        }
+        await Task.WhenAll(Umbuchen(teil.Id, a.Id, b.Id), Umbuchen(anderes.Id, b.Id, a.Id), Einbuchen());
+    }
+
     [Fact]
     public async Task Umbuchung_auf_denselben_Lagerort_wird_abgelehnt()
     {

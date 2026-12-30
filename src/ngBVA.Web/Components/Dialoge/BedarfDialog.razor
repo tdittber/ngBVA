@@ -1,0 +1,127 @@
+@* Prüft den Bedarf einer Stückliste gegen den Bestand und bucht ihn auf Wunsch aus. *@
+@inject ServiceClient Client
+@inject Sitzung Sitzung
+
+<PflegeDialog @ref="_dialog" Breit Titel="@($"{Stueckliste.Bezeichnung} {(Ausbuchen ? "ausbuchen" : "prüfen")}")" SpeichernText="Ausbuchen" Laden="LadenAsync"
+              Speichern="@(Ausbuchen ? AusbuchenAsync : null)" Gesperrt="@(_bedarf is not { Count: > 0 } || Fehlend > 0)" Geschlossen="Geschlossen">
+    <div class="app-eingabezeile">
+        <label class="es-field app-schmal"><span class="es-label">Anzahl</span><input class="es-input" type="number" name="anzahl" min="1" step="1" required @bind="_anzahl" @bind:after="NeuLadenAsync" /></label>
+        <label class="es-field">
+            <span class="es-label">Variante</span>
+            <select class="es-input" name="variante" @bind="_variante" @bind:after="NeuLadenAsync">
+                <option value="">Ohne (nur immer benötigte Teile)</option>
+                @foreach (var variante in Varianten)
+                {
+                    <option value="@variante">@variante</option>
+                }
+            </select>
+        </label>
+    </div>
+    @if (_bedarf is { Count: 0 })
+    {
+        <div class="es-info-bar">Für diese Auswahl werden keine Teile benötigt.</div>
+    }
+    else if (_bedarf is not null)
+    {
+        <div class="@(Fehlend == 0 ? "es-success-bar" : "es-warning-bar")" role="status">
+            @(Fehlend == 0 ? "Alle Teile sind in ausreichender Menge vorhanden." : $"{Fehlend} von {_bedarf.Count} Teilen {(Fehlend == 1 ? "ist" : "sind")} nicht in ausreichender Menge vorhanden.")
+        </div>
+        <div class="es-table-frame">
+            <table class="es-table" data-bereich="bedarf">
+                <thead><tr><th>Teil</th><th class="es-number">Benötigt</th><th class="es-number">Bestand</th><th class="es-number">Fehlt</th><th>@(Ausbuchen ? "Entnahme je Lagerort" : "Lagerorte")</th></tr></thead>
+                <tbody>
+                    @foreach (var teil in _bedarf)
+                    {
+                        <tr @key="teil.TeilId">
+                            <td>@teil.Teil</td>
+                            <td class="es-number">@ZahlEingabe.Anzeigen(teil.Benoetigt)</td>
+                            <td class="es-number">@ZahlEingabe.Anzeigen(teil.Bestand)</td>
+                            <td class="es-number">@if (teil.Fehlt > 0) { <span class="es-badge es-badge-error">@ZahlEingabe.Anzeigen(teil.Fehlt)</span> }</td>
+                            <td>
+                                @if (Ausbuchen && Fehlend == 0)
+                                {
+                                    <div class="app-entnahmen">
+                                        @foreach (var ort in teil.Lagerorte)
+                                        {
+                                            var schluessel = (teil.TeilId, ort.LagerortId);
+                                            <label><span>@ort.Lagerort <span class="es-hint">von @ZahlEingabe.Anzeigen(ort.Bestand)</span></span>
+                                                <input class="es-input" type="number" name="entnahme-@teil.TeilId-@ort.LagerortId" min="0" step="any" @bind="@_mengen[schluessel].Menge" /></label>
+                                        }
+                                    </div>
+                                }
+                                else
+                                {
+                                    @string.Join(", ", teil.Lagerorte.Select(o => $"{o.Lagerort} ({ZahlEingabe.Anzeigen(o.Bestand)})"))
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    @if (Ausbuchen)
+    {
+        <div class="app-eingabezeile">
+            <label class="es-field"><span class="es-label">Benutzer</span><input class="es-input" name="benutzer" required @bind="_benutzer" /></label>
+            <label class="es-field"><span class="es-label">Bemerkung</span><input class="es-input" name="bemerkung" placeholder="wird an den Namen der Stückliste angehängt" @bind="_bemerkung" /></label>
+        </div>
+    }
+</PflegeDialog>
+
+@code {
+    private sealed class Eingabe
+    {
+        public decimal? Menge { get; set; }
+    }
+
+    private PflegeDialog _dialog = null!;
+    private int? _anzahl = 1;
+    private string? _variante;
+    private List<Verfuegbarkeit>? _bedarf;
+    private Dictionary<(int TeilId, int LagerortId), Eingabe> _mengen = [];
+    private int _ladeNummer;
+    private string _benutzer = "";
+    private string? _bemerkung;
+
+    [Parameter, EditorRequired] public StuecklisteDto Stueckliste { get; set; } = null!;
+    [Parameter, EditorRequired] public List<string> Varianten { get; set; } = [];
+    [Parameter] public bool Ausbuchen { get; set; }
+    /// <summary>Meldung nach erfolgreichem Ausbuchen.</summary>
+    [Parameter] public EventCallback<string> Ausgebucht { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    private int Fehlend => _bedarf?.Count(b => b.Fehlt > 0) ?? 0;
+
+    private Task LadenAsync()
+    {
+        _benutzer = Sitzung.Benutzer;
+        return BedarfLadenAsync();
+    }
+
+    private Task NeuLadenAsync() => _dialog.AusfuehrenAsync(BedarfLadenAsync);
+
+    private async Task BedarfLadenAsync()
+    {
+        // Ohne gültigen Bedarf darf nichts gebucht werden, auch nicht mit dem vorigen Stand.
+        _bedarf = null;
+        var nummer = ++_ladeNummer;
+        if (_anzahl is not >= 1)
+            throw new ServiceFehler("Bitte eine Anzahl ab 1 eingeben.");
+        var bedarf = await Client.HolenAsync<List<Verfuegbarkeit>>(
+            $"api/stuecklisten/{Stueckliste.Id}/verfuegbarkeit?anzahl={_anzahl}&variante={Uri.EscapeDataString(_variante ?? "")}");
+        if (nummer != _ladeNummer)
+            return;
+        _mengen = bedarf.SelectMany(b => b.Lagerorte.Select(o => (b.TeilId, Ort: o)))
+            .ToDictionary(x => (x.TeilId, x.Ort.LagerortId), x => new Eingabe { Menge = x.Ort.Vorschlag / 1.0000000000000000000000000000m });
+        _bedarf = bedarf;
+    }
+
+    private async Task AusbuchenAsync()
+    {
+        var entnahmen = _mengen.Select(m => new Entnahme(m.Key.TeilId, m.Key.LagerortId, m.Value.Menge ?? 0)).ToList();
+        await Client.SendenAsync($"api/stuecklisten/{Stueckliste.Id}/ausbuchung", new AusbuchungEingabe(_anzahl!.Value, _variante, entnahmen, _benutzer, _bemerkung));
+        Sitzung.Benutzer = _benutzer.Trim();
+        await Ausgebucht.InvokeAsync($"{_bedarf!.Count} {(_bedarf.Count == 1 ? "Teil" : "Teile")} ausgebucht.");
+    }
+}

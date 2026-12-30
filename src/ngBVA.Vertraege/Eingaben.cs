@@ -4,6 +4,9 @@ namespace ngBVA.Vertraege;
 
 public record StammEingabe(string Bezeichnung, bool? AktivKz = null);
 public record StammDto(int Id, string Bezeichnung, bool AktivKz);
+/// <summary>Teile ist die Anzahl verschiedener Teile, die an diesem Lagerort Bestand haben. LetzteBuchungAm ist in UTC.</summary>
+public record LagerortDto(int Id, string Bezeichnung, bool AktivKz, int Teile,
+    DateTime? LetzteBuchungAm = null, string? LetztesTeil = null) : StammDto(Id, Bezeichnung, AktivKz);
 
 public record FamilieEingabe(string Bezeichnung, int? ParentId = null, bool? AktivKz = null);
 public record FamilieDto(int Id, string Bezeichnung, int? ParentId, bool AktivKz);
@@ -27,14 +30,20 @@ public record LieferantEingabe(string Name, string? Kontaktdaten = null, bool? A
 public record LieferantDto(int Id, string Name, string? Kontaktdaten, bool AktivKz);
 public record LieferantTeilEingabe(int LieferantId, string? Artikelnummer, decimal Einzelpreis);
 
-public record StuecklisteEingabe(string Bezeichnung, string? Beschreibung = null, bool? AktivKz = null);
-public record StuecklisteDto(int Id, string Bezeichnung, string? Beschreibung, bool AktivKz);
-public record PositionEingabe(int TeilId, decimal Menge, string? Position = null);
-public record PositionDto(int Id, int TeilId, string Teil, decimal Menge, string? Position);
+public record StuecklisteEingabe(string Bezeichnung, string? Beschreibung = null, bool? AktivKz = null, int? KategorieId = null);
+/// <summary>GeaendertAm ist in UTC und auch bei Änderungen an Positionen gesetzt.</summary>
+public record StuecklisteDto(int Id, string Bezeichnung, string? Beschreibung, bool AktivKz, int? KategorieId = null, string? Kategorie = null, DateTime? GeaendertAm = null);
+/// <summary>Ohne Variante wird das Teil immer benötigt, sonst nur bei dieser Variante.</summary>
+public record PositionEingabe(int TeilId, decimal Menge, string? Position = null, string? Variante = null);
+public record PositionDto(int Id, int TeilId, string Teil, decimal Menge, string? Position, string? Variante = null, string? Beschreibung = null);
 
 public record BuchungEingabe(int TeilId, int LagerortId, Buchungsart Buchungsart, decimal Menge, string Benutzer, string? Bemerkung = null);
 public record UmbuchungEingabe(int TeilId, int VonLagerortId, int NachLagerortId, decimal Menge, string Benutzer, string? Bemerkung = null);
 public record BuchungDto(int Id, int TeilId, string Teil, int LagerortId, string Lagerort, Buchungsart Buchungsart,
     decimal Menge, DateTime Zeitpunkt, string Benutzer, string? Bemerkung);
+/// <summary>Text sucht in Teil, Lagerort und Bemerkung. Von zählt mit, Bis nicht mehr. Ohne Angabe kommen die neuesten Buchungen zuerst.</summary>
+public record BuchungSuche(string? Text = null, int? TeilId = null, Buchungsart? Buchungsart = null, DateTimeOffset? Von = null, DateTimeOffset? Bis = null,
+    int Seite = 1, int SeitenGroesse = 50, BuchungSpalte Sortierung = BuchungSpalte.Zeitpunkt, bool Absteigend = true);
+public record BuchungenSeite(int Gesamt, List<BuchungDto> Zeilen);
 
 public record NeueId(int Id);

@@ -21,11 +21,20 @@ public class ServiceClient(HttpClient http)
         return (await antwort.Content.ReadFromJsonAsync<TeileSeite>())!;
     }
 
+    public async Task<BuchungenSeite> BuchungenSuchenAsync(BuchungSuche suche)
+    {
+        using var antwort = await SendenAsync(HttpMethod.Post, "api/buchungen/suche", suche);
+        return (await antwort.Content.ReadFromJsonAsync<BuchungenSeite>())!;
+    }
+
     public async Task<int> AnlegenAsync(string pfad, object eingabe)
     {
         using var antwort = await SendenAsync(HttpMethod.Post, pfad, eingabe);
         return (await antwort.Content.ReadFromJsonAsync<NeueId>())!.Id;
     }
+
+    /// <summary>Löst eine Aktion aus, die nichts zurückgibt.</summary>
+    public async Task SendenAsync(string pfad, object eingabe) => (await SendenAsync(HttpMethod.Post, pfad, eingabe)).Dispose();
 
     public async Task HochladenAsync(string pfad, byte[] inhalt) =>
         (await SendenAsync(HttpMethod.Post, pfad, new ByteArrayContent(inhalt))).Dispose();

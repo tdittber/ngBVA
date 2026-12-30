@@ -9,10 +9,11 @@ public record FamilieKnoten(FamilieDto Familie, int Tiefe)
 public static class FamilieBaum
 {
     /// <summary>Übergeordnete zuerst, darunter eingerückt ihre Familien. Fehlt die übergeordnete Familie, steht der Eintrag ganz oben.</summary>
-    public static List<FamilieKnoten> Sortieren(IReadOnlyCollection<FamilieDto> familien)
+    public static List<FamilieKnoten> Sortieren(IReadOnlyCollection<FamilieDto> familien, bool absteigend = false)
     {
         var ids = familien.Select(f => f.Id).ToHashSet();
-        var kinder = familien.OrderBy(f => f.Bezeichnung, StringComparer.CurrentCultureIgnoreCase)
+        var sortiert = familien.OrderBy(f => f.Bezeichnung, StringComparer.CurrentCultureIgnoreCase);
+        var kinder = (absteigend ? sortiert.Reverse() : sortiert)
             .ToLookup(f => f.ParentId is { } p && ids.Contains(p) ? p : 0);
         var ergebnis = new List<FamilieKnoten>();
         Anfuegen(0, 0);

@@ -14,6 +14,14 @@
     <Routes @rendermode="_modus" />
     <script>
         window.esDialogOeffnen = dialog => dialog.showModal();
+        window.esInSicht = element => element?.scrollIntoView({ block: 'nearest' });
+        // Die Spaltenauswahl liegt über der Seite, damit der Tabellenrahmen sie nicht abschneidet. Rechtsbündig unter ihren Knopf setzen.
+        document.addEventListener('beforetoggle', e => {
+            if (e.newState !== 'open' || !e.target.matches('.app-spaltenwahl')) return;
+            const knopf = document.querySelector(`[popovertarget="${e.target.id}"]`).getBoundingClientRect();
+            e.target.style.top = `${knopf.bottom + 6}px`;
+            e.target.style.right = `${document.documentElement.clientWidth - knopf.right}px`;
+        }, true);
     </script>
     <script src="@Assets["_framework/blazor.web.js"]"></script>
 </body>

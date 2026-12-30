@@ -17,6 +17,7 @@ public class BvaDbContext(DbContextOptions<BvaDbContext> options) : DbContext(op
     public DbSet<TeiLagerort> Lagerorte => Set<TeiLagerort>();
     public DbSet<TeiBuchung> Buchungen => Set<TeiBuchung>();
     public DbSet<TeiStueckliste> Stuecklisten => Set<TeiStueckliste>();
+    public DbSet<TeiStuecklisteKategorie> StuecklisteKategorien => Set<TeiStuecklisteKategorie>();
     public DbSet<TeiStuecklistePos> StuecklistePositionen => Set<TeiStuecklistePos>();
     public DbSet<TeiLieferant> Lieferanten => Set<TeiLieferant>();
     public DbSet<TeiLieferantTeil> LieferantTeile => Set<TeiLieferantTeil>();
@@ -79,6 +80,7 @@ public class BvaDbContext(DbContextOptions<BvaDbContext> options) : DbContext(op
         modelBuilder.Entity<TeiFamilieMerkmal>().HasKey(x => new { x.FamilieId, x.MerkmalId });
         modelBuilder.Entity<TeiTeilMerkmal>().HasKey(x => new { x.TeilId, x.MerkmalId });
         modelBuilder.Entity<TeiBuchung>().Property(x => x.Buchungsart).HasConversion<string>().HasMaxLength(20);
+        modelBuilder.Entity<TeiTeil>().Property(x => x.LetzteBuchungsart).HasConversion<string>().HasMaxLength(20);
 
         modelBuilder.Entity<TeiTeil>().Property(x => x.MinBestand).HasPrecision(12, 3);
         modelBuilder.Entity<TeiTeil>().Property(x => x.MaxBestand).HasPrecision(12, 3);
@@ -89,6 +91,11 @@ public class BvaDbContext(DbContextOptions<BvaDbContext> options) : DbContext(op
         modelBuilder.Entity<TeiTeil>().HasIndex(x => x.Bezeichnung).IsUnique();
         modelBuilder.Entity<TeiLagerort>().HasIndex(x => x.Bezeichnung).IsUnique();
         modelBuilder.Entity<TeiStueckliste>().HasIndex(x => x.Bezeichnung).IsUnique();
+        modelBuilder.Entity<TeiStuecklisteKategorie>().HasIndex(x => x.Bezeichnung).IsUnique();
+
+        // Zwei getrennte Beziehungen, sonst hielte EF sie für die beiden Seiten einer einzigen.
+        modelBuilder.Entity<TeiTeil>().HasOne(x => x.LetzterLagerort).WithMany().HasForeignKey(x => x.LetzterLagerortId);
+        modelBuilder.Entity<TeiLagerort>().HasOne(x => x.LetztesTeil).WithMany().HasForeignKey(x => x.LetztesTeilId);
 
         modelBuilder.Entity<TeiEinheit>().HasIndex(x => new { x.KatalogId, x.Bezeichnung }).IsUnique();
         modelBuilder.Entity<TeiEinheit>().ToTable(t => t.HasCheckConstraint("CK_teiEinheit_Faktor", "\"Faktor\" > 0"));

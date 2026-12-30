@@ -1,0 +1,142 @@
+@page "/buchungen"
+@inject ServiceClient Client
+
+<Seitentitel Text="Buchungen" />
+<h1 class="es-section-title">Buchungen</h1>
+<div class="es-toolbar">
+    <input class="es-input app-suche" type="search" placeholder="Teil, Lagerort oder Bemerkung" aria-label="Buchungen durchsuchen" value="@_text" @oninput="TextAsync" />
+    <select class="es-input app-auswahl" name="art" aria-label="Buchungsart" @bind="_art" @bind:after="NeuSuchenAsync">
+        <option value="">Alle Arten</option>
+        <option value="@Buchungsart.Zugang">Eingebucht</option>
+        <option value="@Buchungsart.Abgang">Ausgebucht</option>
+    </select>
+    <label class="app-datum">von <input class="es-input" type="date" name="von" @bind="_von" @bind:after="NeuSuchenAsync" /></label>
+    <label class="app-datum">bis <input class="es-input" type="date" name="bis" @bind="_bis" @bind:after="NeuSuchenAsync" /></label>
+</div>
+@if (TeilId is not null)
+{
+    <div class="es-toolbar" data-bereich="teil">
+        <span>Nur Teil <strong>@_teil</strong></span>
+        <a class="es-button es-button-compact" href="buchungen">Alle Teile zeigen</a>
+    </div>
+}
+@if (_fehler is not null)
+{
+    <div class="es-error-bar" role="alert">@_fehler <button type="button" class="es-button es-button-compact" @onclick="LadenAsync">Erneut versuchen</button></div>
+}
+@if (_ergebnis is { Zeilen.Count: 0 })
+{
+    <div class="es-info-bar">Keine Buchungen gefunden.</div>
+}
+else if (_ergebnis is not null)
+{
+    <div class="es-table-frame">
+        <table class="es-table">
+            <thead>
+                <tr>
+                    <TabellenKopf Tabelle="_tabelle" Geaendert="NeuSuchenAsync" />
+                    <th class="app-aktion"><SpaltenAuswahl Tabelle="_tabelle" Speicher="buchungen" Geaendert="StateHasChanged" /></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var buchung in _ergebnis.Zeilen)
+                {
+                    <tr @key="buchung.Id"><TabellenZellen Tabelle="_tabelle" Satz="buchung" /><td class="app-aktion"></td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <div class="es-toolbar">
+        <span class="es-hint">@_ergebnis.Gesamt @(_ergebnis.Gesamt == 1 ? "Buchung" : "Buchungen")</span>
+        @if (_ergebnis.Gesamt > SeitenGroesse)
+        {
+            <button type="button" class="es-button es-button-compact app-rechts" disabled="@(_seite == 1)" @onclick="() => BlaetternAsync(-1)">Zurück</button>
+            <span>Seite @_seite von @Seiten</span>
+            <button type="button" class="es-button es-button-compact" disabled="@(_seite >= Seiten)" @onclick="() => BlaetternAsync(1)">Weiter</button>
+        }
+    </div>
+}
+
+@code {
+    private const int SeitenGroesse = 100;
+
+    // Der Service sortiert, weil die Liste seitenweise kommt. Die Namen entsprechen BuchungSpalte.
+    private readonly Tabelle<BuchungDto> _tabelle = new(
+        new("Zeitpunkt", x => x.Zeitpunkt) { Name = nameof(BuchungSpalte.Zeitpunkt) },
+        new("Teil", x => x.Teil) { Name = nameof(BuchungSpalte.Teil) },
+        new("Lagerort", x => x.Lagerort) { Name = nameof(BuchungSpalte.Lagerort) },
+        new("Art", x => x.Buchungsart) { Name = nameof(BuchungSpalte.Buchungsart), Inhalt = x => @<BuchungsartSymbol Art="x.Buchungsart" /> },
+        new("Menge", x => x.Menge) { Name = nameof(BuchungSpalte.Menge), Zahl = true },
+        new("Benutzer", x => x.Benutzer) { Name = nameof(BuchungSpalte.Benutzer) },
+        new("Bemerkung", x => x.Bemerkung) { Name = nameof(BuchungSpalte.Bemerkung) });
+
+    private BuchungenSeite? _ergebnis;
+    private string _text = "";
+    private Buchungsart? _art;
+    private DateOnly? _von;
+    private DateOnly? _bis;
+    private string? _teil;
+    private int? _geladenesTeil;
+    private int _seite = 1;
+    private int _suchNummer;
+    private string? _fehler;
+
+    /// <summary>Nur Buchungen dieses Teils, z.B. beim Sprung aus der Teile-Seite.</summary>
+    [SupplyParameterFromQuery(Name = "teilId")] public int? TeilId { get; set; }
+
+    private int Seiten => (_ergebnis!.Gesamt + SeitenGroesse - 1) / SeitenGroesse;
+
+    // Die neueste Buchung zuerst.
+    protected override void OnInitialized() => _tabelle.SortierenNach(_tabelle.Sortierung);
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (_suchNummer > 0 && TeilId == _geladenesTeil)
+            return Task.CompletedTask;
+        (_geladenesTeil, _teil) = (TeilId, null);
+        return NeuSuchenAsync();
+    }
+
+    private async Task LadenAsync()
+    {
+        var nummer = ++_suchNummer;
+        try
+        {
+            var teil = _teil;
+            if (TeilId is { } id && teil is null)
+                teil = (await Client.HolenAsync<TeilDetail>($"api/teile/{id}")).Teil.Bezeichnung;
+            var ergebnis = await Client.BuchungenSuchenAsync(new(_text, TeilId, _art,
+                _von is { } von ? Zeit.Tagesbeginn(von) : null, _bis is { } bis && bis < DateOnly.MaxValue ? Zeit.Tagesbeginn(bis.AddDays(1)) : null,
+                _seite, SeitenGroesse, Enum.Parse<BuchungSpalte>(_tabelle.Sortierung.Name), _tabelle.Absteigend));
+            // Inzwischen kann eine neuere Suche laufen.
+            if (nummer == _suchNummer)
+                (_teil, _ergebnis, _fehler) = (teil, ergebnis, null);
+        }
+        catch (ServiceFehler e)
+        {
+            if (nummer == _suchNummer)
+                (_ergebnis, _fehler) = (null, e.Message);
+        }
+    }
+
+    private async Task TextAsync(ChangeEventArgs e)
+    {
+        _text = e.Value?.ToString() ?? "";
+        var nummer = ++_suchNummer;
+        await Task.Delay(250);
+        if (nummer == _suchNummer)
+            await NeuSuchenAsync();
+    }
+
+    private Task NeuSuchenAsync()
+    {
+        _seite = 1;
+        return LadenAsync();
+    }
+
+    private Task BlaetternAsync(int richtung)
+    {
+        _seite += richtung;
+        return LadenAsync();
+    }
+}

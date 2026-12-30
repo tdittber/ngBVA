@@ -60,8 +60,9 @@ Ausnahmen und Regeln:
 | **teiEinheit** | Ja | Einzelne Einheit mit Umrechnung in die Basiseinheit, z.B. µF = 0,000001 F | Bezeichnung, Faktor | bezieht sich immer auf einen teiEinheitKatalog (Bezeichnung je Katalog eindeutig) |
 | **teiLagerort** | Ja | Platz, an dem (verschiedenartige) Teile gelagert werden, z.B. A_O_(B/8) | Bezeichnung, AktivKz |  |
 | **teiBuchung** | Nein | Zu- oder Abgang, der einen Bestand verändert | Buchungsart, Menge, Zeitpunkt, Benutzer, Bemerkung | bezieht sich immer auf teiTeil und teiLagerort |
-| **teiStueckliste** | Ja | Zusammenfassung der Teile für einen bestimmten Reparatur-Vorgang | Bezeichnung, Beschreibung, AktivKz | hat Stücklisten-Positionen |
-| **teiStuecklistePos** | Ja | Einzelnes Teil innerhalb einer Stückliste | Menge | gehört zu einer teiStueckliste und einem teiTeil |
+| **teiStueckliste** | Ja | Zusammenfassung der Teile für einen bestimmten Reparatur-Vorgang | Bezeichnung, Beschreibung, GeaendertAm (letzte Änderung an Stückliste oder Positionen, per Trigger gesetzt), AktivKz | hat Stücklisten-Positionen, optional eine teiStuecklisteKategorie |
+| **teiStuecklisteKategorie** | Ja | Kategorie zum Filtern der Stücklisten, z.B. Reparatur | Bezeichnung (eindeutig), AktivKz | wird Stücklisten zugeordnet |
+| **teiStuecklistePos** | Ja | Einzelnes Teil innerhalb einer Stückliste | Menge, Position, Variante (z.B. Fehlerbild, leer = immer benötigt) | gehört zu einer teiStueckliste und einem teiTeil |
 | **teiLieferant** | Ja | Bezugsquelle für Teile, z.B. SCHUKAT | Name, Kontaktdaten, AktivKz | hat Lieferanten-Artikel |
 | **teiLieferantTeil** | Ja | Angebot eines Lieferanten für ein Teil | Artikelnummer, Einzelpreis | gehört zu einem Lieferanten und einem Teil |
 | **dokArt** | Ja | Art eines Dokuments, z.B. Datenblatt oder Bild | Bezeichnung, IstBild, AktivKz |  |
@@ -87,6 +88,7 @@ erDiagram
     teiEinheit |o--o{ teiMerkmal : "ist Standardeinheit für"
     teiTeil ||--o{ teiBuchung : "wird gebucht"
     teiLagerort ||--o{ teiBuchung : "wird bebucht"
+    teiStuecklisteKategorie |o--o{ teiStueckliste : "ist Kategorie von"
     teiStueckliste ||--o{ teiStuecklistePos : "hat"
     teiTeil ||--o{ teiStuecklistePos : "wird verwendet in"
     teiLieferant ||--o{ teiLieferantTeil : "bietet an"
@@ -169,8 +171,15 @@ erDiagram
     }
     teiStueckliste {
         int Id PK
+        int KategorieId FK "optional"
         string Bezeichnung
         string Beschreibung
+        datetime GeaendertAm "optional, per Trigger gesetzt"
+        bool AktivKz
+    }
+    teiStuecklisteKategorie {
+        int Id PK
+        string Bezeichnung
         bool AktivKz
     }
     teiStuecklistePos {
@@ -179,6 +188,7 @@ erDiagram
         int TeilId FK
         decimal Menge
         string Position
+        string Variante "optional, leer = immer benötigt"
     }
     teiLieferant {
         int Id PK

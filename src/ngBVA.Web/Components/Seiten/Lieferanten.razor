@@ -1,9 +1,15 @@
 @page "/stammdaten/lieferanten"
 @inject ServiceClient Client
 
-<StammListe T="LieferantDto" Titel="Lieferanten" NeuText="Neuer Lieferant" SuchText="x => x.Name" IstAktiv="x => x.AktivKz"
+<StammListe T="LieferantDto" Spalten="_spalten" Titel="Lieferanten" NeuText="Neuer Lieferant" SuchText="x => x.Name" IstAktiv="x => x.AktivKz"
             Laden="@(inaktive => Client.HolenAsync<List<LieferantDto>>($"api/lieferanten?auchInaktive={inaktive}"))">
-    <Kopf><th>Name</th><th>Kontaktdaten</th></Kopf>
-    <Zeile Context="x"><td>@x.Name</td><td>@x.Kontaktdaten</td></Zeile>
     <Dialog Context="d"><LieferantDialog Satz="d.Satz" Geschlossen="d.Geschlossen" /></Dialog>
 </StammListe>
+
+@code {
+    private static readonly Spalte<LieferantDto>[] _spalten =
+    [
+        new("Name", x => x.Name),
+        new("Kontaktdaten", x => x.Kontaktdaten),
+    ];
+}

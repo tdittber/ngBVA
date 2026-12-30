@@ -1,0 +1,12 @@
+@* Sichtbare Zellen einer Zeile. *@
+@typeparam T
+
+@foreach (var spalte in Tabelle.Sichtbare)
+{
+    <td @key="spalte" class="@(spalte.Zahl ? "es-number" : null)">@if (spalte.Inhalt is not null) { @spalte.Inhalt(Satz) } else { @spalte.Text(Satz) }</td>
+}
+
+@code {
+    [Parameter, EditorRequired] public Tabelle<T> Tabelle { get; set; } = null!;
+    [Parameter, EditorRequired] public T Satz { get; set; } = default!;
+}

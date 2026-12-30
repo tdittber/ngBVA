@@ -129,8 +129,122 @@ body {
     width: 280px;
 }
 
+.app-auswahl {
+    width: 160px;
+}
+
+.app-datum {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.app-datum > .es-input {
+    width: 150px;
+}
+
 .app-rechts {
     margin-left: auto;
+}
+
+.app-sortieren {
+    display: inline-flex;
+    align-items: baseline;
+    padding: 0;
+    background: none;
+    border: 0;
+    color: inherit;
+    font: inherit;
+    text-align: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.app-sortieren:hover {
+    color: var(--es-primary);
+}
+
+/* Fester Platz für den Pfeil, damit die Spalte beim Sortieren nicht breiter wird. */
+.app-sortieren > span {
+    width: 1.4em;
+    font-size: 9px;
+    text-align: center;
+}
+
+/* Bei Zahlen steht der Pfeil links, damit der Titel bündig über den Zahlen endet. */
+.es-number .app-sortieren {
+    flex-direction: row-reverse;
+}
+
+.app-spaltenknopf {
+    display: inline-grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    margin-block: -5px;
+    vertical-align: middle;
+    padding: 0;
+    background: none;
+    border: 0;
+    border-radius: var(--es-radius-item);
+    color: var(--es-primary);
+    cursor: pointer;
+}
+
+.app-spaltenknopf:hover {
+    background: var(--es-line);
+}
+
+.app-spaltenknopf > svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linejoin: round;
+}
+
+.app-spaltenwahl {
+    position: fixed;
+    inset: auto;
+    max-height: 70vh;
+    margin: 0;
+    padding: 12px;
+    overflow: auto;
+    background: var(--es-white);
+    border: var(--es-border-width) solid var(--es-line);
+    border-radius: var(--es-radius-input);
+    box-shadow: var(--es-shadow-hover);
+    color: var(--es-dark);
+    font-weight: 400;
+    text-align: left;
+    white-space: nowrap;
+}
+
+/* Nur geöffnet, sonst würde display das Schließen aufheben. */
+.app-spaltenwahl:popover-open {
+    display: grid;
+    gap: 8px;
+}
+
+/* Bei vielen Spalten rollt die Tabelle seitlich, Spaltenauswahl und Bearbeiten bleiben rechts stehen. */
+.app-teile .app-aktion {
+    position: sticky;
+    right: 0;
+    text-align: right;
+}
+
+.app-teile th.app-aktion {
+    z-index: 2;
+}
+
+.app-teile tbody tr {
+    background: var(--es-white);
+}
+
+.app-teile td.app-aktion {
+    z-index: 1;
+    background: inherit;
 }
 
 .app-aktion {
@@ -153,6 +267,92 @@ body {
 
 .app-abschnitt h3 {
     margin: 0;
+}
+
+.app-eingabezeile > .es-field.app-schmal {
+    flex: 0 1 110px;
+}
+
+.app-eingabezeile > .es-check {
+    align-self: end;
+    min-height: var(--es-control-height);
+}
+
+/* Trefferliste der Teilesuche in einer eigenen Zeile unter den Feldern. */
+.app-eingabezeile > .app-treffer {
+    flex: 1 0 100%;
+    order: 1;
+    box-sizing: border-box;
+}
+
+.app-treffer > .es-button {
+    justify-content: flex-start;
+    border-color: transparent;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.app-detail.app-stueckliste {
+    max-height: 62%;
+}
+
+.app-waehlbar tbody tr {
+    cursor: pointer;
+}
+
+.app-entnahmen {
+    display: grid;
+    gap: 4px;
+}
+
+.app-entnahmen > label {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 90px;
+    align-items: center;
+    gap: 8px;
+}
+
+.app-reihenfolge {
+    margin: 0;
+    padding: 0;
+    border: var(--es-border-width) solid var(--es-line);
+    border-radius: var(--es-radius-input);
+    list-style: none;
+    counter-reset: stelle;
+}
+
+.app-reihenfolge > li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 26px;
+    padding: 5px 10px;
+}
+
+.app-reihenfolge > li + li {
+    border-top: 1px solid var(--es-line);
+}
+
+.app-reihenfolge > li::before {
+    width: 22px;
+    color: var(--es-grey);
+    font-variant-numeric: tabular-nums;
+    counter-increment: stelle;
+    content: counter(stelle);
+}
+
+.app-reihenfolge > li > span:first-of-type {
+    flex: 1;
+}
+
+/* Geerbte stehen fest am Ende und haben keine eigene Nummer. */
+.app-reihenfolge > .app-geerbt {
+    background: var(--es-light);
+}
+
+.app-reihenfolge > .app-geerbt::before {
+    counter-increment: none;
+    content: "";
 }
 
 .app-eingabezeile {
@@ -208,6 +408,35 @@ body {
 .app-teile {
     flex: 0 1 auto;
     min-height: 150px;
+}
+
+a.es-button {
+    text-decoration: none;
+}
+
+.app-buchungsart {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    margin-left: 6px;
+    vertical-align: -3px;
+    border-radius: 50%;
+}
+
+.app-buchungsart.app-zugang {
+    background: var(--es-success);
+}
+
+.app-buchungsart.app-abgang {
+    background: var(--es-error);
+}
+
+.app-buchungsart > svg {
+    display: block;
+    fill: none;
+    stroke: var(--es-white);
+    stroke-width: 2;
+    stroke-linecap: round;
 }
 
 .app-detail-karten tbody tr,

@@ -1,0 +1,14 @@
+@page "/stammdaten/stuecklisten-kategorien"
+@inject ServiceClient Client
+
+<StammListe T="StammDto" Spalten="_spalten" Titel="Stücklisten-Kategorien" NeuText="Neue Kategorie" SuchText="x => x.Bezeichnung" IstAktiv="x => x.AktivKz"
+            Laden="@(inaktive => Client.HolenAsync<List<StammDto>>($"api/stuecklistenkategorien?auchInaktive={inaktive}"))">
+    <Dialog Context="d"><StuecklisteKategorieDialog Satz="d.Satz" Geschlossen="d.Geschlossen" /></Dialog>
+</StammListe>
+
+@code {
+    private static readonly Spalte<StammDto>[] _spalten =
+    [
+        new("Bezeichnung", x => x.Bezeichnung),
+    ];
+}

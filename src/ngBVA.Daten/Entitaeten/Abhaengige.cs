@@ -6,6 +6,8 @@ public class TeiFamilieMerkmal
     public TeiFamilie Familie { get; set; } = null!;
     public int MerkmalId { get; set; }
     public TeiMerkmal Merkmal { get; set; } = null!;
+    /// <summary>Stelle innerhalb der Familie, kleine zuerst.</summary>
+    public int Reihenfolge { get; set; }
 }
 
 /// <summary>Konkreter Wert eines Merkmals bei einem Teil. Genau eines der drei Wertfelder ist gesetzt.</summary>
@@ -53,6 +55,8 @@ public class TeiStuecklistePos
     public TeiTeil Teil { get; set; } = null!;
     public decimal Menge { get; set; }
     public string? Position { get; set; }
+    /// <summary>Nur bei dieser Variante benötigt, z.B. einem bestimmten Fehlerbild. Ohne Angabe wird das Teil immer benötigt.</summary>
+    public string? Variante { get; set; }
 }
 
 public class TeiLieferantTeil

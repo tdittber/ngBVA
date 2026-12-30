@@ -1,0 +1,11 @@
+@* Grüner Kreis mit Plus für Zugang, roter Kreis mit Minus für Abgang. *@
+<span class="app-buchungsart @(Zugang ? "app-zugang" : "app-abgang")" title="@Text">
+    <svg viewBox="0 0 16 16" role="img" aria-label="@Text"><path d="@(Zugang ? "M8 4v8M4 8h8" : "M4 8h8")" /></svg>
+</span>
+
+@code {
+    [Parameter, EditorRequired] public Buchungsart Art { get; set; }
+
+    private bool Zugang => Art == Buchungsart.Zugang;
+    private string Text => Zugang ? "Eingebucht" : "Ausgebucht";
+}

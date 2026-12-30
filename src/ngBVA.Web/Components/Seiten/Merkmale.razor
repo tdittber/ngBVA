@@ -1,13 +1,19 @@
 @page "/stammdaten/merkmale"
 @inject ServiceClient Client
 
-<StammListe T="MerkmalDto" Titel="Merkmale" NeuText="Neues Merkmal" SuchText="x => x.Bezeichnung" IstAktiv="x => x.AktivKz" Laden="LadenAsync">
-    <Kopf><th>Bezeichnung</th><th>Typ</th><th>Einheiten</th><th>Katalog</th></Kopf>
-    <Zeile Context="x"><td>@x.Bezeichnung</td><td>@x.Typ</td><td>@(x.EinheitKatalogId is { } e ? _einheiten.GetValueOrDefault(e) : null)</td><td>@(x.KatalogId is { } id ? _kataloge.GetValueOrDefault(id) : null)</td></Zeile>
+<StammListe T="MerkmalDto" Spalten="_spalten" Titel="Merkmale" NeuText="Neues Merkmal" SuchText="x => x.Bezeichnung" IstAktiv="x => x.AktivKz" Laden="LadenAsync">
     <Dialog Context="d"><MerkmalDialog Satz="d.Satz" Geschlossen="d.Geschlossen" /></Dialog>
 </StammListe>
 
 @code {
+    private Spalte<MerkmalDto>[] _spalten =>
+    [
+        new("Bezeichnung", x => x.Bezeichnung),
+        new("Typ", x => x.Typ.ToString()),
+        new("Einheiten", x => x.EinheitKatalogId is { } id ? _einheiten.GetValueOrDefault(id) : null),
+        new("Katalog", x => x.KatalogId is { } id ? _kataloge.GetValueOrDefault(id) : null),
+    ];
+
     private Dictionary<int, string> _kataloge = [];
     private Dictionary<int, string> _einheiten = [];
 

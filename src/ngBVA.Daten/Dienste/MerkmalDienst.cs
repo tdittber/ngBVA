@@ -5,20 +5,57 @@ namespace ngBVA.Daten.Dienste;
 
 public class MerkmalDienst(BvaDbContext db)
 {
-    /// <summary>Aktive Merkmale der Familie einschließlich der von übergeordneten Familien geerbten.</summary>
+    /// <summary>
+    /// Aktive Merkmale der Familie einschließlich der von übergeordneten Familien geerbten. Eigene zuerst, dann die der
+    /// nächstgelegenen Familie. Ein eigenes Merkmal, das auch geerbt wird, gilt als geerbt.
+    /// </summary>
     public async Task<List<TeiMerkmal>> MerkmaleDerFamilieAsync(int familieId, CancellationToken ct = default, bool nurEigene = false)
     {
         // Es gibt nur wenige Familien, deshalb wird die Hierarchie im Speicher aufgelöst.
         var parents = await db.Familien.ToDictionaryAsync(f => f.Id, f => f.ParentId, ct);
-        var linie = new HashSet<int>();
-        // Add liefert bei einem Zyklus false und beendet damit die Schleife.
-        for (int? id = familieId; id is { } aktuell && linie.Add(aktuell);)
+        // Die Familie selbst und ihre übergeordneten, von unten nach oben. Bei einem Zyklus endet die Schleife.
+        var linie = new List<int>();
+        for (int? id = familieId; id is { } aktuell && !linie.Contains(aktuell);)
+        {
+            linie.Add(aktuell);
             id = nurEigene ? null : parents.GetValueOrDefault(aktuell);
+        }
 
-        return await db.Merkmale.Aktive()
-            .Where(m => db.FamilieMerkmale.Any(fm => fm.MerkmalId == m.Id && linie.Contains(fm.FamilieId)))
-            .OrderBy(m => m.Bezeichnung)
-            .ToListAsync(ct);
+        var zuordnungen = await db.FamilieMerkmale.Include(fm => fm.Merkmal)
+            .Where(fm => fm.Merkmal.AktivKz && linie.Contains(fm.FamilieId)).ToListAsync(ct);
+        return [.. zuordnungen.GroupBy(fm => fm.MerkmalId).Select(g => g.MaxBy(fm => linie.IndexOf(fm.FamilieId))!)
+            .OrderBy(fm => linie.IndexOf(fm.FamilieId)).ThenBy(fm => fm.Reihenfolge).ThenBy(fm => fm.Merkmal.Bezeichnung)
+            .Select(fm => fm.Merkmal)];
+    }
+
+    /// <summary>Hängt ein Merkmal an die eigenen Merkmale der Familie an. Ist es schon zugeordnet, bleibt es an seiner Stelle.</summary>
+    public async Task ZuordnenAsync(int familieId, int merkmalId, CancellationToken ct = default)
+    {
+        if (await db.FamilieMerkmale.AnyAsync(fm => fm.FamilieId == familieId && fm.MerkmalId == merkmalId, ct))
+            return;
+        var letzte = await db.FamilieMerkmale.Where(fm => fm.FamilieId == familieId).MaxAsync(fm => (int?)fm.Reihenfolge, ct) ?? 0;
+        db.Add(new TeiFamilieMerkmal { FamilieId = familieId, MerkmalId = merkmalId, Reihenfolge = letzte + 1 });
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Ersetzt die eigenen Merkmale der Familie in der angegebenen Reihenfolge. Inaktive Merkmale bleiben zugeordnet und kommen ans Ende.</summary>
+    public async Task ZuordnungenSetzenAsync(int familieId, int[] merkmalIds, CancellationToken ct = default)
+    {
+        if (!await db.Familien.AnyAsync(f => f.Id == familieId, ct))
+            throw new RegelverletzungException($"Familie {familieId} ist nicht vorhanden.");
+
+        var vorhanden = await db.FamilieMerkmale.Include(fm => fm.Merkmal).Where(fm => fm.FamilieId == familieId).ToListAsync(ct);
+        var inaktive = vorhanden.Where(fm => !fm.Merkmal.AktivKz).OrderBy(fm => fm.Reihenfolge).Select(fm => fm.MerkmalId);
+        var ids = merkmalIds.Union(inaktive).ToList();
+        db.RemoveRange(vorhanden.Where(fm => !ids.Contains(fm.MerkmalId)));
+        foreach (var (stelle, id) in ids.Index())
+        {
+            var zuordnung = vorhanden.Find(fm => fm.MerkmalId == id);
+            if (zuordnung is null)
+                db.Add(zuordnung = new() { FamilieId = familieId, MerkmalId = id });
+            zuordnung.Reihenfolge = stelle + 1;
+        }
+        await db.SaveChangesAsync(ct);
     }
 
     /// <summary>Katalogwerte ohne jene, die nur noch inaktiven Teilen zugeordnet sind.</summary>

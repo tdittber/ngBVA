@@ -31,6 +31,43 @@ public class MerkmalTests(Datenbank datenbank)
     }
 
     [Fact]
+    public async Task Eigene_Merkmale_stehen_in_ihrer_Reihenfolge_vor_den_geerbten()
+    {
+        await using var db = datenbank.Neu();
+        var m = Enumerable.Range(0, 6).Select(_ => Testdaten.Variabel()).ToArray();
+        var (oben, mitte, unten) = (Testdaten.Familie(null), (TeiFamilie)null!, (TeiFamilie)null!);
+        mitte = Testdaten.Familie(oben);
+        unten = Testdaten.Familie(mitte);
+        m[5].AktivKz = false;
+        db.AddRange(m);
+        db.AddRange(oben, mitte, unten);
+        await db.SaveChangesAsync();
+        var dienst = new MerkmalDienst(db);
+        async Task<List<int>> Stellen(TeiFamilie f, bool nurEigene = false)
+        {
+            await using var neu = datenbank.Neu();
+            return [.. (await new MerkmalDienst(neu).MerkmaleDerFamilieAsync(f.Id, nurEigene: nurEigene)).Select(x => Array.FindIndex(m, y => y.Id == x.Id))];
+        }
+
+        await dienst.ZuordnungenSetzenAsync(oben.Id, [m[1].Id, m[0].Id]);
+        await dienst.ZuordnenAsync(mitte.Id, m[2].Id);
+        await dienst.ZuordnenAsync(unten.Id, m[5].Id);
+        await dienst.ZuordnungenSetzenAsync(unten.Id, [m[4].Id, m[1].Id, m[3].Id]);
+        // 1 ist zugleich geerbt und zählt deshalb dort.
+        Assert.Equal([4, 3, 2, 1, 0], await Stellen(unten));
+        Assert.Equal([4, 1, 3], await Stellen(unten, nurEigene: true));
+
+        await dienst.ZuordnungenSetzenAsync(unten.Id, [m[3].Id, m[4].Id]);
+        Assert.Equal([3, 4, 2, 1, 0], await Stellen(unten));
+        await dienst.ZuordnenAsync(unten.Id, m[0].Id);
+        await dienst.ZuordnenAsync(unten.Id, m[3].Id);
+        Assert.Equal([3, 4, 0], await Stellen(unten, nurEigene: true));
+        // Die Zuordnung des inaktiven Merkmals ist beim Ersetzen erhalten geblieben.
+        Assert.True(await db.FamilieMerkmale.AnyAsync(x => x.FamilieId == unten.Id && x.MerkmalId == m[5].Id));
+        await Assert.ThrowsAsync<RegelverletzungException>(() => dienst.ZuordnungenSetzenAsync(-1, []));
+    }
+
+    [Fact]
     public async Task Inaktives_Merkmal_wird_nicht_geliefert()
     {
         await using var db = datenbank.Neu();

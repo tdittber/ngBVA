@@ -1,27 +1,40 @@
 @* Ordnet ein Teil einer vorhandenen Stückliste zu oder ändert die Zuordnung. *@
 @inject ServiceClient Client
 
-<PflegeDialog Titel="@(Satz is null ? "Stückliste zuordnen" : "Zuordnung ändern")" Laden="LadenAsync" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+<PflegeDialog @ref="_dialog" Titel="@(Satz is null ? "Stückliste zuordnen" : "Zuordnung ändern")" Laden="LadenAsync" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
     <label class="es-field">
         <span class="es-label">Stückliste</span>
-        <select class="es-input" name="stueckliste" required autofocus="@(Satz is null)" disabled="@(Satz is not null)" @bind="_stuecklisteId">
+        <select class="es-input" name="stueckliste" required autofocus="@(Satz is null)" disabled="@(Satz is not null)" @bind="_stuecklisteId" @bind:after="() => _dialog.AusfuehrenAsync(VariantenLadenAsync)">
             <option value="">Bitte wählen</option>
             @foreach (var liste in _listen)
             {
                 <option value="@liste.Id">@liste.Bezeichnung</option>
             }
         </select>
-        <span class="es-hint">@(Satz is null ? "Neue Stücklisten legst du unter „Stammdaten“ an." : "Für eine andere Stückliste das Teil hier entfernen und neu zuordnen.")</span>
+        <span class="es-hint">@(Satz is null ? "Neue Stücklisten legst du unter „Teile“ → „Stücklisten“ an." : "Für eine andere Stückliste das Teil hier entfernen und neu zuordnen.")</span>
     </label>
     <label class="es-field"><span class="es-label">Menge</span><input class="es-input" type="number" name="menge" min="0" step="any" required autofocus="@(Satz is not null)" @bind="_menge" /></label>
     <label class="es-field"><span class="es-label">Position</span><input class="es-input" name="position" placeholder="z.B. C1" @bind="_position" /></label>
+    <label class="es-field">
+        <span class="es-label">Variante</span>
+        <input class="es-input" name="variante" list="zuordnung-varianten" autocomplete="off" placeholder="leer = immer benötigt" @bind="_variante" />
+        <datalist id="zuordnung-varianten">
+            @foreach (var variante in _varianten)
+            {
+                <option value="@variante"></option>
+            }
+        </datalist>
+    </label>
 </PflegeDialog>
 
 @code {
+    private PflegeDialog _dialog = null!;
     private List<StuecklisteDto> _listen = [];
+    private List<string> _varianten = [];
     private int? _stuecklisteId;
     private decimal? _menge = 1;
     private string? _position;
+    private string? _variante;
 
     [Parameter, EditorRequired] public int TeilId { get; set; }
     [Parameter] public TeilStuecklisteZeile? Satz { get; set; }
@@ -31,9 +44,13 @@
     {
         if (Satz is not null)
             // Die Division entfernt Nullen am Ende, sonst stünde 2,000 im Feld.
-            (_stuecklisteId, _menge, _position) = (Satz.StuecklisteId, Satz.Menge / 1.0000000000000000000000000000m, Satz.Position);
+            (_stuecklisteId, _menge, _position, _variante) = (Satz.StuecklisteId, Satz.Menge / 1.0000000000000000000000000000m, Satz.Position, Satz.Variante);
         _listen = await Client.HolenAsync<List<StuecklisteDto>>("api/stuecklisten");
+        await VariantenLadenAsync();
     }
+
+    private async Task VariantenLadenAsync() => _varianten = _stuecklisteId is null ? []
+        : [.. (await Client.HolenAsync<List<PositionDto>>($"api/stuecklisten/{_stuecklisteId}/positionen")).Select(p => p.Variante).OfType<string>().Distinct().Order()];
 
     private Task SpeichernAsync()
     {
@@ -42,6 +59,6 @@
         if (_menge is not { } menge)
             throw new ServiceFehler("Bitte eine Menge eingeben.");
         var position = string.IsNullOrWhiteSpace(_position) ? null : _position.Trim();
-        return Client.SpeichernAsync($"api/stuecklisten/{stuecklisteId}/positionen", Satz?.Id, new PositionEingabe(TeilId, menge, position));
+        return Client.SpeichernAsync($"api/stuecklisten/{stuecklisteId}/positionen", Satz?.Id, new PositionEingabe(TeilId, menge, position, _variante));
     }
 }

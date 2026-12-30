@@ -19,17 +19,48 @@
         {
             <div class="es-hint">Es sind noch keine Merkmale angelegt.</div>
         }
-        <div class="app-spalten">
-            @foreach (var merkmal in _merkmale)
-            {
-                var geerbt = _geerbt.Contains(merkmal.Id);
-                <label class="es-check" @key="merkmal.Id">
-                    <input type="checkbox" name="merkmal-@merkmal.Id" checked="@(geerbt || _gewaehlt.Contains(merkmal.Id))" disabled="@geerbt"
-                           @onchange="e => Waehlen(merkmal.Id, e.Value is true)" />
-                    <span>@merkmal.Bezeichnung @if (geerbt) { <span class="es-hint">geerbt</span> }</span>
+        else if (_eigene.Count + _geerbt.Count == 0)
+        {
+            <div class="es-hint">Noch keine Merkmale zugeordnet.</div>
+        }
+        else
+        {
+            var eigene = SichtbareEigene();
+            <ol class="app-reihenfolge">
+                @foreach (var (stelle, merkmal) in eigene.Index())
+                {
+                    <li @key="merkmal.Id" data-merkmal="@merkmal.Id">
+                        <span>@merkmal.Bezeichnung</span>
+                        <button type="button" class="es-button es-button-compact" data-aktion="hoch" title="Nach oben" aria-label="@merkmal.Bezeichnung nach oben" disabled="@(stelle == 0)"
+                                @ref="_hoch[merkmal.Id]" @onclick="() => Verschieben(stelle, -1)">▲</button>
+                        <button type="button" class="es-button es-button-compact" data-aktion="runter" title="Nach unten" aria-label="@merkmal.Bezeichnung nach unten" disabled="@(stelle == eigene.Count - 1)"
+                                @ref="_runter[merkmal.Id]" @onclick="() => Verschieben(stelle, 1)">▼</button>
+                        <button type="button" class="es-button es-button-compact" data-aktion="entfernen" title="Entfernen" aria-label="@merkmal.Bezeichnung entfernen"
+                                @onclick="() => _eigene.Remove(merkmal)">✕</button>
+                    </li>
+                }
+                @foreach (var merkmal in _geerbt)
+                {
+                    <li @key="merkmal.Id" class="app-geerbt" data-merkmal="@merkmal.Id"><span>@merkmal.Bezeichnung</span><span class="es-hint">geerbt</span></li>
+                }
+            </ol>
+        }
+        @if (Freie().ToList() is { Count: > 0 } freie)
+        {
+            <div class="app-eingabezeile">
+                <label class="es-field">
+                    <span class="es-label">Weiteres Merkmal</span>
+                    <select class="es-input" name="merkmal-neu" @bind="_neuId">
+                        <option value="">Bitte wählen</option>
+                        @foreach (var merkmal in freie)
+                        {
+                            <option value="@merkmal.Id">@merkmal.Bezeichnung</option>
+                        }
+                    </select>
                 </label>
-            }
-        </div>
+                <button type="button" class="es-button" data-aktion="merkmal-hinzu" disabled="@(_neuId is null)" @onclick="Hinzufuegen">Hinzufügen</button>
+            </div>
+        }
     </section>
 </PflegeDialog>
 
@@ -41,9 +72,13 @@
     private bool _aktiv = true;
     private List<FamilieKnoten> _familien = [];
     private List<MerkmalDto> _merkmale = [];
-    private HashSet<int> _gespeichert = [];
-    private HashSet<int> _gewaehlt = [];
-    private HashSet<int> _geerbt = [];
+    private List<MerkmalDto> _eigene = [];
+    private List<MerkmalDto> _geerbt = [];
+    private int? _neuId;
+
+    private readonly Dictionary<int, ElementReference> _hoch = [];
+    private readonly Dictionary<int, ElementReference> _runter = [];
+    private ElementReference? _fokus;
 
     [Parameter] public FamilieDto? Satz { get; set; }
     [Parameter] public EventCallback Geschlossen { get; set; }
@@ -53,8 +88,7 @@
         if (Satz is not null)
         {
             (_id, _bezeichnung, _parentId, _aktiv) = (Satz.Id, Satz.Bezeichnung, Satz.ParentId, Satz.AktivKz);
-            _gespeichert = await IdsAsync($"api/familien/{_id}/merkmale?nurEigene=true");
-            _gewaehlt = [.. _gespeichert];
+            _eigene = await Client.HolenAsync<List<MerkmalDto>>($"api/familien/{_id}/merkmale?nurEigene=true");
         }
         _familien = FamilieBaum.Sortieren((await Client.HolenAsync<List<FamilieDto>>("api/familien?auchInaktive=true"))
             .FindAll(f => f.Id != _id && (f.AktivKz || f.Id == _parentId)));
@@ -62,32 +96,50 @@
         await GeerbteLadenAsync();
     }
 
-    private async Task GeerbteLadenAsync() =>
-        _geerbt = _parentId is null ? [] : await IdsAsync($"api/familien/{_parentId}/merkmale");
-
-    private async Task<HashSet<int>> IdsAsync(string pfad) =>
-        (await Client.HolenAsync<List<MerkmalDto>>(pfad)).Select(m => m.Id).ToHashSet();
-
-    private void Waehlen(int id, bool gewaehlt)
+    private async Task GeerbteLadenAsync()
     {
-        if (gewaehlt)
-            _gewaehlt.Add(id);
-        else
-            _gewaehlt.Remove(id);
+        _geerbt = _parentId is null ? [] : await Client.HolenAsync<List<MerkmalDto>>($"api/familien/{_parentId}/merkmale");
+        if (_geerbt.Exists(m => m.Id == _neuId))
+            _neuId = null;
+    }
+
+    // Ein eigenes Merkmal, das auch geerbt wird, steht bei den geerbten. Die Zuordnung bleibt für einen Wechsel der übergeordneten Familie erhalten.
+    private List<MerkmalDto> SichtbareEigene() => _eigene.FindAll(m => !_geerbt.Exists(g => g.Id == m.Id));
+
+    private IEnumerable<MerkmalDto> Freie() => _merkmale.ExceptBy(_eigene.Concat(_geerbt).Select(m => m.Id), m => m.Id);
+
+    private void Verschieben(int stelle, int richtung)
+    {
+        var sichtbar = SichtbareEigene();
+        var (merkmal, nachbar) = (sichtbar[stelle], sichtbar[stelle + richtung]);
+        var (von, nach) = (_eigene.IndexOf(merkmal), _eigene.IndexOf(nachbar));
+        (_eigene[von], _eigene[nach]) = (nachbar, merkmal);
+
+        // Der Fokus wandert mit, damit sich ein Merkmal per Tastatur mehrmals verschieben lässt. Am Rand ist der eigene Knopf gesperrt.
+        var neu = stelle + richtung;
+        var hoch = neu == 0 ? false : neu == sichtbar.Count - 1 || richtung < 0;
+        _fokus = (hoch ? _hoch : _runter)[merkmal.Id];
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_fokus is { } fokus)
+        {
+            _fokus = null;
+            await fokus.FocusAsync();
+        }
+    }
+
+    private void Hinzufuegen()
+    {
+        if (_merkmale.Find(m => m.Id == _neuId) is { } merkmal)
+            _eigene.Add(merkmal);
+        _neuId = null;
     }
 
     private async Task SpeichernAsync()
     {
         _id = await Client.SpeichernAsync("api/familien", _id, new FamilieEingabe(_bezeichnung, _parentId, _aktiv));
-        foreach (var id in _gewaehlt.Except(_gespeichert).ToList())
-        {
-            await Client.AendernAsync($"api/familien/{_id}/merkmale/{id}");
-            _gespeichert.Add(id);
-        }
-        foreach (var id in _gespeichert.Except(_gewaehlt).ToList())
-        {
-            await Client.LoeschenAsync($"api/familien/{_id}/merkmale/{id}");
-            _gespeichert.Remove(id);
-        }
+        await Client.AendernAsync($"api/familien/{_id}/merkmale", _eigene.Select(m => m.Id).ToArray());
     }
 }

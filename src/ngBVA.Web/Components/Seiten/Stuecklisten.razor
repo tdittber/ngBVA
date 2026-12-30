@@ -1,9 +1,54 @@
-@page "/stammdaten/stuecklisten"
+@page "/stuecklisten"
 @inject ServiceClient Client
 
-<StammListe T="StuecklisteDto" Titel="Stücklisten" NeuText="Neue Stückliste" SuchText='x => $"{x.Bezeichnung} {x.Beschreibung}"' IstAktiv="x => x.AktivKz"
-            Laden="@(inaktive => Client.HolenAsync<List<StuecklisteDto>>($"api/stuecklisten?auchInaktive={inaktive}"))">
-    <Kopf><th>Bezeichnung</th><th>Beschreibung</th></Kopf>
-    <Zeile Context="x"><td>@x.Bezeichnung</td><td>@x.Beschreibung</td></Zeile>
-    <Dialog Context="d"><StuecklisteDialog Satz="d.Satz" Geschlossen="d.Geschlossen" /></Dialog>
+<StammListe @ref="_liste" T="StuecklisteDto" Spalten="_spalten" SpaltenSpeicher="stuecklisten" Titel="Stücklisten" NeuText="Neue Stückliste"
+            SuchText='x => $"{x.Id} {x.Bezeichnung} {x.Beschreibung}"' IstAktiv="x => x.AktivKz" Schluessel="x => x.Id" Filter="Passt" Laden="LadenAsync">
+    <Filterleiste>
+        <select class="es-input app-suche" name="kategorie-filter" aria-label="Kategorie" @bind="_kategorieId">
+            <option value="">Alle Kategorien</option>
+            @foreach (var kategorie in _kategorien.Where(k => k.AktivKz || _benutzt.Contains(k.Id)))
+            {
+                <option value="@kategorie.Id">@kategorie.Bezeichnung</option>
+            }
+            <option value="@OhneKategorie">Ohne Kategorie</option>
+        </select>
+    </Filterleiste>
+    <Details Context="x"><StuecklisteAnsicht @key="x.Id" Satz="x" Kategorien="_kategorien" Geaendert="_ => _liste.AktualisierenAsync()" /></Details>
+    <NeuDetails><StuecklisteAnsicht Kategorien="_kategorien" Geaendert="AngelegtAsync" /></NeuDetails>
 </StammListe>
+
+@code {
+    private const int OhneKategorie = 0;
+
+    private static readonly Spalte<StuecklisteDto>[] _spalten =
+    [
+        new("ID", x => x.Id),
+        new("Bezeichnung", x => x.Bezeichnung) { Fest = true },
+        new("Beschreibung", x => x.Beschreibung),
+        new("Kategorie", x => x.Kategorie),
+        new("Letzte Änderung", x => x.GeaendertAm),
+    ];
+
+    private StammListe<StuecklisteDto> _liste = null!;
+    private List<StammDto> _kategorien = [];
+    private HashSet<int?> _benutzt = [];
+    private int? _kategorieId;
+
+    private async Task<List<StuecklisteDto>> LadenAsync(bool auchInaktive)
+    {
+        _kategorien = await Client.HolenAsync<List<StammDto>>("api/stuecklistenkategorien?auchInaktive=true");
+        var listen = await Client.HolenAsync<List<StuecklisteDto>>($"api/stuecklisten?auchInaktive={auchInaktive}");
+        _benutzt = [.. listen.Select(l => l.KategorieId)];
+        StateHasChanged();
+        return listen;
+    }
+
+    private bool Passt(StuecklisteDto liste) => _kategorieId is null || (liste.KategorieId ?? OhneKategorie) == _kategorieId;
+
+    // Die neue Stückliste soll sichtbar sein, auch wenn sie nicht zum Filter passt.
+    private Task AngelegtAsync(int id)
+    {
+        _kategorieId = null;
+        return _liste.AktualisierenAsync(id);
+    }
+}

@@ -1,9 +1,10 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using ngBVA.Daten.Entitaeten;
 
 namespace ngBVA.Daten.Dienste;
 
-public class TeileDienst(BvaDbContext db, FamilieDienst familien)
+public class TeileDienst(BvaDbContext db, FamilieDienst familien, MerkmalDienst merkmalDienst)
 {
     public async Task<TeileSeite> SuchenAsync(TeileSuche suche, CancellationToken ct = default)
     {
@@ -37,7 +38,8 @@ public class TeileDienst(BvaDbContext db, FamilieDienst familien)
 
         var groesse = Math.Clamp(suche.SeitenGroesse, 1, 500);
         var gesamt = await teile.CountAsync(ct);
-        var zeilen = await Zeilen(teile.OrderBy(t => t.Bezeichnung).Skip((Math.Max(suche.Seite, 1) - 1) * groesse).Take(groesse)).ToListAsync(ct);
+        var zeilen = await Sortieren(MitBestand(teile), suche.Sortierung, suche.Absteigend)
+            .Skip((Math.Max(suche.Seite, 1) - 1) * groesse).Take(groesse).Select(AlsZeile).ToListAsync(ct);
         return new(gesamt, zeilen);
     }
 
@@ -51,6 +53,9 @@ public class TeileDienst(BvaDbContext db, FamilieDienst familien)
             .OrderBy(m => m.Merkmal.Bezeichnung)
             .Select(m => new TeilMerkmalZeile(m.MerkmalId, m.Merkmal.Bezeichnung, m.Einheit!.Bezeichnung, m.EinheitId, m.WertZahl, m.WertText, m.MerkmalWertId, m.MerkmalWert!.Wert))
             .ToListAsync(ct);
+        // Wie in der Familie. Merkmale, die nicht mehr zur Familie gehören, stehen am Ende.
+        var reihenfolge = (await merkmalDienst.MerkmaleDerFamilieAsync(teil.FamilieId, ct)).ConvertAll(m => m.Id);
+        merkmale = [.. merkmale.OrderBy(m => reihenfolge.IndexOf(m.MerkmalId) is >= 0 and var stelle ? stelle : int.MaxValue)];
 
         var mengen = (await db.BestandJeLagerortAsync(teilId, ct)).Where(b => b.Menge != 0).ToDictionary(b => b.LagerortId, b => b.Menge);
         var bestaende = (await db.Lagerorte.Where(l => mengen.Keys.Contains(l.Id)).OrderBy(l => l.Bezeichnung).ToListAsync(ct))
@@ -63,7 +68,7 @@ public class TeileDienst(BvaDbContext db, FamilieDienst familien)
 
         var stuecklisten = await db.StuecklistePositionen.Where(p => p.TeilId == teilId && p.Stueckliste.AktivKz)
             .OrderBy(p => p.Stueckliste.Bezeichnung).ThenBy(p => p.Position)
-            .Select(p => new TeilStuecklisteZeile(p.Id, p.StuecklisteId, p.Stueckliste.Bezeichnung, p.Menge, p.Position))
+            .Select(p => new TeilStuecklisteZeile(p.Id, p.StuecklisteId, p.Stueckliste.Bezeichnung, p.Menge, p.Position, p.Variante))
             .ToListAsync(ct);
 
         var dokumente = await db.DokumentZuordnungen
@@ -73,27 +78,60 @@ public class TeileDienst(BvaDbContext db, FamilieDienst familien)
         return new(teil, merkmale, bestaende, lieferanten, stuecklisten, dokumente);
     }
 
-    /// <summary>Bedarf einer Stückliste gegen den Gesamtbestand. Null, wenn es die Stückliste nicht gibt.</summary>
-    public async Task<List<Verfuegbarkeit>?> VerfuegbarkeitAsync(int stuecklisteId, int anzahl = 1, CancellationToken ct = default)
+    /// <summary>Teile mit Bestand an einem Lagerort. Null, wenn es den Lagerort nicht gibt.</summary>
+    public async Task<List<LagerortTeilZeile>?> AmLagerortAsync(int lagerortId, CancellationToken ct = default)
     {
-        if (anzahl < 1)
-            throw new RegelverletzungException("Die Anzahl muss mindestens 1 sein.");
-        if (!await db.Stuecklisten.AnyAsync(s => s.Id == stuecklisteId, ct))
+        if (!await db.Lagerorte.AnyAsync(l => l.Id == lagerortId, ct))
             return null;
 
-        var bedarf = await db.StuecklistePositionen.Where(p => p.StuecklisteId == stuecklisteId)
-            .GroupBy(p => p.TeilId).Select(g => new { TeilId = g.Key, Menge = g.Sum(p => p.Menge) })
-            .ToDictionaryAsync(x => x.TeilId, x => x.Menge * anzahl, ct);
-        return (await Zeilen(db.Teile.Where(t => bedarf.Keys.Contains(t.Id)).OrderBy(t => t.Bezeichnung)).ToListAsync(ct))
-            .Select(t => new Verfuegbarkeit(t.Id, t.Bezeichnung, bedarf[t.Id], t.Bestand, Math.Max(0, bedarf[t.Id] - t.Bestand)))
-            .ToList();
+        return await db.Teile
+            .Select(t => new { Teil = t, Familie = t.Familie.Bezeichnung,
+                Menge = db.Buchungen.Where(b => b.LagerortId == lagerortId && b.TeilId == t.Id).Sum(b => b.Buchungsart == Buchungsart.Zugang ? b.Menge : -b.Menge) })
+            .Where(x => x.Menge != 0).OrderBy(x => x.Teil.Bezeichnung)
+            .Select(x => new LagerortTeilZeile(x.Teil.Id, x.Teil.Bezeichnung, x.Teil.Beschreibung, x.Familie, x.Menge))
+            .ToListAsync(ct);
     }
 
-    private IQueryable<TeilZeile> Zeilen(IQueryable<TeiTeil> teile) =>
-        teile.Select(t => new { Teil = t, Familie = t.Familie.Bezeichnung,
-                Bestand = db.Buchungen.Where(b => b.TeilId == t.Id).Sum(b => b.Buchungsart == Buchungsart.Zugang ? b.Menge : -b.Menge) })
-            .Select(x => new TeilZeile(x.Teil.Id, x.Teil.Bezeichnung, x.Teil.Beschreibung, x.Teil.FamilieId, x.Familie,
-                x.Bestand, x.Teil.MinBestand, x.Teil.MaxBestand, x.Bestand < x.Teil.MinBestand, x.Teil.AktivKz));
+    private class TeilMitBestand
+    {
+        public required TeiTeil Teil { get; init; }
+        public required decimal Bestand { get; init; }
+    }
+
+    private static readonly Expression<Func<TeilMitBestand, TeilZeile>> AlsZeile = x => new TeilZeile(
+        x.Teil.Id, x.Teil.Bezeichnung, x.Teil.Beschreibung, x.Teil.FamilieId, x.Teil.Familie.Bezeichnung,
+        x.Bestand, x.Teil.MinBestand, x.Teil.MaxBestand, x.Bestand < x.Teil.MinBestand, x.Teil.AktivKz,
+        x.Teil.LetzteBuchungAm, x.Teil.LetzterLagerort!.Bezeichnung, x.Teil.LetzteBuchungsart);
+
+    private IQueryable<TeilMitBestand> MitBestand(IQueryable<TeiTeil> teile) => teile.Select(t => new TeilMitBestand
+    {
+        Teil = t,
+        Bestand = db.Buchungen.Where(b => b.TeilId == t.Id).Sum(b => b.Buchungsart == Buchungsart.Zugang ? b.Menge : -b.Menge),
+    });
+
+    private IQueryable<TeilZeile> Zeilen(IQueryable<TeiTeil> teile) => MitBestand(teile).Select(AlsZeile);
+
+    /// <summary>Leere Werte stehen am Ende. Bei gleichen Werten entscheidet die eindeutige Bezeichnung, damit beim Blättern nichts doppelt erscheint.</summary>
+    private static IQueryable<TeilMitBestand> Sortieren(IQueryable<TeilMitBestand> teile, TeilSpalte spalte, bool absteigend)
+    {
+        return spalte switch
+        {
+            TeilSpalte.Beschreibung => Nach(teile.OrderBy(x => (x.Teil.Beschreibung ?? "") == ""), x => x.Teil.Beschreibung),
+            TeilSpalte.Familie => Nach(null, x => x.Teil.Familie.Bezeichnung),
+            TeilSpalte.Bestand => Nach(null, x => x.Bestand),
+            TeilSpalte.MinBestand => Nach(null, x => x.Teil.MinBestand),
+            TeilSpalte.MaxBestand => Nach(null, x => x.Teil.MaxBestand),
+            TeilSpalte.Mangel => Nach(null, x => x.Bestand < x.Teil.MinBestand),
+            TeilSpalte.LetzteBuchung => Nach(teile.OrderBy(x => x.Teil.LetzteBuchungAm == null), x => x.Teil.LetzteBuchungAm),
+            TeilSpalte.LetzterLagerort => Nach(teile.OrderBy(x => x.Teil.LetzterLagerortId == null), x => x.Teil.LetzterLagerort!.Bezeichnung),
+            _ => absteigend ? teile.OrderByDescending(x => x.Teil.Bezeichnung) : teile.OrderBy(x => x.Teil.Bezeichnung),
+        };
+
+        IQueryable<TeilMitBestand> Nach<TWert>(IOrderedQueryable<TeilMitBestand>? leereZuletzt, Expression<Func<TeilMitBestand, TWert>> wert) =>
+            (leereZuletzt is null
+                ? absteigend ? teile.OrderByDescending(wert) : teile.OrderBy(wert)
+                : absteigend ? leereZuletzt.ThenByDescending(wert) : leereZuletzt.ThenBy(wert)).ThenBy(x => x.Teil.Bezeichnung);
+    }
 
     /// <summary>Teiltextsuche, bei der %, _ und \ als normale Zeichen gelten.</summary>
     public static string Suchmuster(string text) =>

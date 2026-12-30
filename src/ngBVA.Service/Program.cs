@@ -14,6 +14,7 @@ builder.Services.AddSingleton(sp => new DokumentAblage(sp.GetRequiredService<ICo
     ?? throw new InvalidOperationException("Dokumente:Pfad fehlt.")));
 builder.Services.AddScoped<FamilieDienst>();
 builder.Services.AddScoped<MerkmalDienst>();
+builder.Services.AddScoped<StuecklisteDienst>();
 builder.Services.AddScoped<TeileDienst>();
 
 builder.Services.AddProblemDetails();

@@ -1,10 +1,11 @@
-@* Liste eines Stammdatums mit Suche und Pflegedialog. *@
+@* Liste eines Stammdatums mit Suche, auf Wunsch mit Filter und Details zur gewählten Zeile. Gepflegt wird in einem Dialog oder in den Details. *@
 @typeparam T where T : class
 
 <Seitentitel Text="@Titel" />
 <h1 class="es-section-title">@Titel</h1>
 <div class="es-toolbar">
     <input class="es-input app-suche" type="search" placeholder="Suchen" aria-label="@Titel durchsuchen" @bind="_suche" @bind:event="oninput" />
+    @Filterleiste
     <label class="es-check"><input type="checkbox" checked="@_auchInaktive" @onchange="InaktiveUmschaltenAsync" /> Auch inaktive</label>
     <button type="button" class="es-button es-button-compact app-rechts" data-aktion="neu" @onclick="() => Oeffnen(null)">@NeuText</button>
 </div>
@@ -17,27 +18,49 @@
     var treffer = Treffer();
     @if (treffer.Count == 0)
     {
-        <div class="es-info-bar">@(_saetze.Count == 0 ? "Noch keine Einträge vorhanden." : "Kein Eintrag passt zur Suche.")</div>
+        <div class="es-info-bar">@(_saetze.Count == 0 ? "Noch keine Einträge vorhanden." : "Kein Eintrag passt zu Suche und Filter.")</div>
     }
     else
     {
-        <div class="es-table-frame">
+        <div class="es-table-frame @(Details is null ? null : "app-teile")">
             <table class="es-table">
-                <thead><tr>@Kopf<th class="app-aktion"><span class="es-visually-hidden">Aktion</span></th></tr></thead>
+                <thead><tr><TabellenKopf Tabelle="_tabelle" Geaendert="StateHasChanged" />
+                    <th class="app-aktion">
+                        <span class="es-visually-hidden">Aktion</span>
+                        @if (SpaltenSpeicher is not null)
+                        {
+                            <SpaltenAuswahl Tabelle="_tabelle" Speicher="@SpaltenSpeicher" Geaendert="StateHasChanged" />
+                        }
+                    </th></tr></thead>
                 <tbody>
                     @foreach (var satz in treffer)
                     {
-                        <tr class="@(IstAktiv(satz) ? null : "es-inactive")" @ondblclick="() => Oeffnen(satz)">
-                            @Zeile(satz)
-                            <td class="app-aktion"><button type="button" class="es-button es-button-compact" @onclick="() => Oeffnen(satz)">Bearbeiten</button></td>
+                        var gewaehlt = Details is not null && satz == _gewaehlt;
+                        <tr class="@ZeilenKlasse(satz, gewaehlt)" tabindex="@(Details is null ? null : "0")" aria-current="@(gewaehlt ? "true" : null)"
+                            @onclick="() => Waehlen(satz)" @onkeydown="e => Taste(e, satz)" @ondblclick="() => Oeffnen(satz)">
+                            <TabellenZellen Tabelle="_tabelle" Satz="satz" />
+                            <td class="app-aktion">
+                                @if (Dialog is not null)
+                                {
+                                    <button type="button" class="es-button es-button-compact" @onclick="() => Oeffnen(satz)">Bearbeiten</button>
+                                }
+                            </td>
                         </tr>
                     }
                 </tbody>
             </table>
         </div>
     }
+    @if (Details is not null && _gewaehlt is not null && treffer.Contains(_gewaehlt))
+    {
+        @Details(_gewaehlt)
+    }
 }
-@if (_offen)
+@if (_neu)
+{
+    @NeuDetails
+}
+@if (_offen && Dialog is not null)
 {
     @Dialog(new(_auswahl, EventCallback.Factory.Create(this, GeschlossenAsync)))
 }
@@ -45,8 +68,11 @@
 @code {
     public record DialogKontext(T? Satz, EventCallback Geschlossen);
 
+    private Tabelle<T> _tabelle = null!;
     private List<T>? _saetze;
     private T? _auswahl;
+    private T? _gewaehlt;
+    private bool _neu;
     private string _suche = "";
     private string? _fehler;
     private bool _auchInaktive;
@@ -58,17 +84,36 @@
     [Parameter, EditorRequired] public Func<bool, Task<List<T>>> Laden { get; set; } = null!;
     [Parameter, EditorRequired] public Func<T, string?> SuchText { get; set; } = null!;
     [Parameter, EditorRequired] public Func<T, bool> IstAktiv { get; set; } = null!;
-    [Parameter, EditorRequired] public RenderFragment Kopf { get; set; } = null!;
-    [Parameter, EditorRequired] public RenderFragment<T> Zeile { get; set; } = null!;
-    [Parameter, EditorRequired] public RenderFragment<DialogKontext> Dialog { get; set; } = null!;
+    [Parameter, EditorRequired] public Spalte<T>[] Spalten { get; set; } = null!;
+    /// <summary>Name, unter dem der Browser ausgeblendete Spalten speichert. Ohne ihn sind immer alle Spalten sichtbar.</summary>
+    [Parameter] public string? SpaltenSpeicher { get; set; }
+    /// <summary>Eigene Reihenfolge statt der Sortierung nach Spalten; der Parameter gibt an, ob absteigend.</summary>
+    [Parameter] public Func<List<T>, bool, IEnumerable<T>>? Ordnen { get; set; }
+    /// <summary>Dialog zum Anlegen und Ändern. Ohne ihn wird in Details geändert und in NeuDetails angelegt.</summary>
+    [Parameter] public RenderFragment<DialogKontext>? Dialog { get; set; }
+    [Parameter] public RenderFragment? NeuDetails { get; set; }
 
-    protected override Task OnInitializedAsync() => LadenAsync();
+    /// <summary>Zusätzliche Bedienelemente neben der Suche, passend zu Filter.</summary>
+    [Parameter] public RenderFragment? Filterleiste { get; set; }
+    [Parameter] public Func<T, bool>? Filter { get; set; }
+    /// <summary>Bereich unter der Liste zur gewählten Zeile. Ohne ihn lassen sich keine Zeilen wählen.</summary>
+    [Parameter] public RenderFragment<T>? Details { get; set; }
+    /// <summary>Erkennt die gewählte Zeile nach dem Neuladen wieder. Nötig, wenn Details gesetzt ist.</summary>
+    [Parameter] public Func<T, int>? Schluessel { get; set; }
+
+    protected override Task OnInitializedAsync()
+    {
+        _tabelle = new(Spalten);
+        return LadenAsync();
+    }
 
     private async Task LadenAsync()
     {
         try
         {
             _saetze = await Laden(_auchInaktive);
+            if (_gewaehlt is not null && Schluessel is not null)
+                _gewaehlt = _saetze.Find(s => Schluessel(s) == Schluessel(_gewaehlt));
             _fehler = null;
         }
         catch (ServiceFehler e)
@@ -77,9 +122,31 @@
         }
     }
 
-    private List<T> Treffer() => string.IsNullOrWhiteSpace(_suche)
-        ? _saetze!
-        : _saetze!.FindAll(s => SuchText(s)?.Contains(_suche.Trim(), StringComparison.CurrentCultureIgnoreCase) == true);
+    private List<T> Treffer() => [.. (Ordnen?.Invoke(_saetze!, _tabelle.Absteigend) ?? _tabelle.Ordnen(_saetze!)).Where(s => Filter?.Invoke(s) != false
+        && (string.IsNullOrWhiteSpace(_suche) || SuchText(s)?.Contains(_suche.Trim(), StringComparison.CurrentCultureIgnoreCase) == true))];
+
+    private string ZeilenKlasse(T satz, bool gewaehlt) =>
+        string.Join(' ', new[] { IstAktiv(satz) ? null : "es-inactive", gewaehlt ? "app-gewaehlt" : null }.OfType<string>());
+
+    private void Taste(KeyboardEventArgs e, T satz)
+    {
+        if (e.Key == "Enter")
+            Waehlen(satz);
+    }
+
+    private void Waehlen(T satz) => (_gewaehlt, _neu) = (satz, false);
+
+    /// <summary>Lädt neu, nachdem in den Details gespeichert wurde. Ein neu angelegter Satz wird gewählt und darf nicht an der Suche scheitern.</summary>
+    public async Task AktualisierenAsync(int? neuId = null)
+    {
+        await LadenAsync();
+        if (neuId is not null && _saetze?.Find(s => Schluessel!(s) == neuId) is { } satz)
+        {
+            Waehlen(satz);
+            _suche = "";
+        }
+        StateHasChanged();
+    }
 
     private Task InaktiveUmschaltenAsync(ChangeEventArgs e)
     {
@@ -87,7 +154,13 @@
         return LadenAsync();
     }
 
-    private void Oeffnen(T? satz) => (_auswahl, _offen) = (satz, true);
+    private void Oeffnen(T? satz)
+    {
+        if (Dialog is not null)
+            (_auswahl, _offen) = (satz, true);
+        else if (satz is null)
+            (_gewaehlt, _neu) = (null, true);
+    }
 
     private Task GeschlossenAsync()
     {

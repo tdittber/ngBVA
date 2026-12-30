@@ -244,6 +244,9 @@ namespace ngBVA.Daten.Migrations
                     b.Property<int>("MerkmalId")
                         .HasColumnType("integer");
 
+                    b.Property<int>("Reihenfolge")
+                        .HasColumnType("integer");
+
                     b.HasKey("FamilieId", "MerkmalId");
 
                     b.HasIndex("MerkmalId");
@@ -266,10 +269,18 @@ namespace ngBVA.Daten.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("LetzteBuchungAm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("LetztesTeilId")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Bezeichnung")
                         .IsUnique();
+
+                    b.HasIndex("LetztesTeilId");
 
                     b.ToTable("teiLagerort");
                 });
@@ -430,12 +441,43 @@ namespace ngBVA.Daten.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("GeaendertAm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("KategorieId")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Bezeichnung")
                         .IsUnique();
 
+                    b.HasIndex("KategorieId");
+
                     b.ToTable("teiStueckliste");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiStuecklisteKategorie", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("AktivKz")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Bezeichnung")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Bezeichnung")
+                        .IsUnique();
+
+                    b.ToTable("teiStuecklisteKategorie");
                 });
 
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiStuecklistePos", b =>
@@ -458,6 +500,9 @@ namespace ngBVA.Daten.Migrations
 
                     b.Property<int>("TeilId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Variante")
+                        .HasColumnType("text");
 
                     b.HasKey("Id");
 
@@ -489,6 +534,16 @@ namespace ngBVA.Daten.Migrations
                     b.Property<int>("FamilieId")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("LetzteBuchungAm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LetzteBuchungsart")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int?>("LetzterLagerortId")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("MaxBestand")
                         .HasPrecision(12, 3)
                         .HasColumnType("numeric(12,3)");
@@ -503,6 +558,8 @@ namespace ngBVA.Daten.Migrations
                         .IsUnique();
 
                     b.HasIndex("FamilieId");
+
+                    b.HasIndex("LetzterLagerortId");
 
                     b.ToTable("teiTeil");
                 });
@@ -624,6 +681,16 @@ namespace ngBVA.Daten.Migrations
                     b.Navigation("Merkmal");
                 });
 
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiLagerort", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.TeiTeil", "LetztesTeil")
+                        .WithMany()
+                        .HasForeignKey("LetztesTeilId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("LetztesTeil");
+                });
+
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiLieferantTeil", b =>
                 {
                     b.HasOne("ngBVA.Daten.Entitaeten.TeiLieferant", "Lieferant")
@@ -678,6 +745,16 @@ namespace ngBVA.Daten.Migrations
                     b.Navigation("Katalog");
                 });
 
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiStueckliste", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.TeiStuecklisteKategorie", "Kategorie")
+                        .WithMany()
+                        .HasForeignKey("KategorieId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Kategorie");
+                });
+
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiStuecklistePos", b =>
                 {
                     b.HasOne("ngBVA.Daten.Entitaeten.TeiStueckliste", "Stueckliste")
@@ -705,7 +782,14 @@ namespace ngBVA.Daten.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("ngBVA.Daten.Entitaeten.TeiLagerort", "LetzterLagerort")
+                        .WithMany()
+                        .HasForeignKey("LetzterLagerortId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Familie");
+
+                    b.Navigation("LetzterLagerort");
                 });
 
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiTeilMerkmal", b =>

@@ -1,9 +1,45 @@
-@page "/stammdaten/lagerorte"
+@page "/lagerorte"
 @inject ServiceClient Client
 
-<StammListe T="StammDto" Titel="Lagerorte" NeuText="Neuer Lagerort" SuchText="x => x.Bezeichnung" IstAktiv="x => x.AktivKz"
-            Laden="@(inaktive => Client.HolenAsync<List<StammDto>>($"api/lagerorte?auchInaktive={inaktive}"))">
-    <Kopf><th>Bezeichnung</th></Kopf>
-    <Zeile Context="x"><td>@x.Bezeichnung</td></Zeile>
+<StammListe T="LagerortDto" Spalten="_spalten" SpaltenSpeicher="lagerorte" Titel="Lagerorte" NeuText="Neuer Lagerort" SuchText="x => x.Bezeichnung" IstAktiv="x => x.AktivKz"
+            Filter="Passt" Schluessel="x => x.Id"
+            Laden="@(inaktive => Client.HolenAsync<List<LagerortDto>>($"api/lagerorte?auchInaktive={inaktive}"))">
+    <Filterleiste>
+        @foreach (var (wert, name, text) in _filter)
+        {
+            <label class="es-check"><input type="checkbox" name="@name" checked="@(_belegung == wert)" @onchange="e => _belegung = e.Value is true ? wert : null" /> @text</label>
+        }
+    </Filterleiste>
+    <Details Context="x"><LagerortAnsicht @key="x.Id" Lagerort="x" /></Details>
     <Dialog Context="d"><LagerortDialog Satz="d.Satz" Geschlossen="d.Geschlossen" /></Dialog>
 </StammListe>
+
+@code {
+    private static readonly Spalte<LagerortDto>[] _spalten =
+    [
+        new("Bezeichnung", x => x.Bezeichnung),
+        new("Teile", x => x.Teile) { Zahl = true },
+        new("Letzte Buchung", x => x.LetzteBuchungAm),
+        new("Letztes Teil", x => x.LetztesTeil),
+    ];
+
+    private enum Belegung { Leer, Belegt, Mehrfach }
+
+    private static readonly (Belegung Wert, string Name, string Text)[] _filter =
+    [
+        (Belegung.Leer, "nur-leere", "Nur leere"),
+        (Belegung.Belegt, "nur-belegte", "Nur belegte"),
+        (Belegung.Mehrfach, "nur-mehrfache", "Nur mehrfach belegte"),
+    ];
+
+    // Höchstens ein Filter ist aktiv, ohne Filter erscheinen alle Lagerorte.
+    private Belegung? _belegung;
+
+    private bool Passt(LagerortDto ort) => _belegung switch
+    {
+        Belegung.Leer => ort.Teile == 0,
+        Belegung.Belegt => ort.Teile > 0,
+        Belegung.Mehrfach => ort.Teile > 1,
+        _ => true,
+    };
+}

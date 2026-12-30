@@ -33,9 +33,11 @@ else if (_ergebnis is not null)
         <table class="es-table">
             <thead>
                 <tr>
-                    <th>Teil</th><th>Beschreibung</th><th>Teile-Familie</th><th class="es-number">Bestand</th>
-                    <th class="es-number">min. Bestand</th><th class="es-number">max. Bestand</th><th>Mangel</th>
-                    <th class="app-aktion"><span class="es-visually-hidden">Aktion</span></th>
+                    <TabellenKopf Tabelle="_tabelle" Geaendert="NeuSuchenAsync" />
+                    <th class="app-aktion">
+                        <span class="es-visually-hidden">Aktion</span>
+                        <SpaltenAuswahl Tabelle="_tabelle" Speicher="teile" Geaendert="StateHasChanged" />
+                    </th>
                 </tr>
             </thead>
             <tbody>
@@ -44,11 +46,7 @@ else if (_ergebnis is not null)
                     <tr class="@ZeilenKlasse(teil)" tabindex="0" aria-current="@(teil.Id == _gewaehltId ? "true" : null)"
                         @onclick="() => WaehlenAsync(teil.Id)" @onkeydown="e => TasteAsync(e, teil.Id)" @ondblclick="() => Oeffnen(teil)"
                         @onmouseenter="e => TippZeigenAsync(teil.Id, e)" @onmouseleave="TippVerbergen">
-                        <td>@teil.Bezeichnung</td><td>@teil.Beschreibung</td><td>@teil.Familie</td>
-                        <td class="es-number">@ZahlEingabe.Anzeigen(teil.Bestand)</td>
-                        <td class="es-number">@ZahlEingabe.Anzeigen(teil.MinBestand)</td>
-                        <td class="es-number">@ZahlEingabe.Anzeigen(teil.MaxBestand)</td>
-                        <td>@if (teil.Mangel) { <span class="es-badge es-badge-error">Ja</span> } else { <span>Nein</span> }</td>
+                        <TabellenZellen Tabelle="_tabelle" Satz="teil" />
                         <td class="app-aktion"><button type="button" class="es-button es-button-compact" @onclick="() => Oeffnen(teil)">Bearbeiten</button></td>
                     </tr>
                 }
@@ -81,6 +79,22 @@ else if (_ergebnis is not null)
 @code {
     private const int SeitenGroesse = 100;
 
+    // Der Service sortiert, weil die Liste seitenweise kommt. Die Namen entsprechen TeilSpalte.
+    private readonly Tabelle<TeilZeile> _tabelle = new(
+        new("Teil", x => x.Bezeichnung) { Name = nameof(TeilSpalte.Bezeichnung) },
+        new("Beschreibung", x => x.Beschreibung) { Name = nameof(TeilSpalte.Beschreibung) },
+        new("Teile-Familie", x => x.Familie) { Name = nameof(TeilSpalte.Familie) },
+        new("Bestand", x => x.Bestand) { Name = nameof(TeilSpalte.Bestand), Zahl = true },
+        new("min. Bestand", x => x.MinBestand) { Name = nameof(TeilSpalte.MinBestand), Zahl = true },
+        new("max. Bestand", x => x.MaxBestand) { Name = nameof(TeilSpalte.MaxBestand), Zahl = true },
+        new("Mangel", x => x.Mangel) { Name = nameof(TeilSpalte.Mangel), Inhalt = x => x.Mangel ? @<span class="es-badge es-badge-error">Ja</span> : @<span>Nein</span> },
+        new("Letzte Buchung", x => x.LetzteBuchungAm) { Name = nameof(TeilSpalte.LetzteBuchung) },
+        new("Letzter Lagerort", x => x.LetzterLagerort)
+        {
+            Name = nameof(TeilSpalte.LetzterLagerort),
+            Inhalt = x => @<text>@x.LetzterLagerort@if (x.LetzteBuchungsart is { } art) { <BuchungsartSymbol Art="art" /> }</text>,
+        });
+
     private List<FamilieKnoten> _familien = [];
     private TeileSeite? _ergebnis;
     private TeilZeile? _auswahl;
@@ -109,7 +123,8 @@ else if (_ergebnis is not null)
         try
         {
             var familien = FamilieBaum.Sortieren(await Client.HolenAsync<List<FamilieDto>>("api/familien"));
-            var ergebnis = await Client.TeileSuchenAsync(new(_text, _familieId, _filter, _auchInaktive, _seite, SeitenGroesse));
+            var ergebnis = await Client.TeileSuchenAsync(new(_text, _familieId, _filter, _auchInaktive, _seite, SeitenGroesse,
+                Enum.Parse<TeilSpalte>(_tabelle.Sortierung.Name), _tabelle.Absteigend));
             if (nummer != _suchNummer)
                 return;
             (_familien, _ergebnis, _fehler) = (familien, ergebnis, null);

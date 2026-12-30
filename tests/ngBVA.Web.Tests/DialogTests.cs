@@ -222,8 +222,11 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         var cut = Oeffnen<FamilieDialog>();
         await cut.Find("[name=bezeichnung]").ChangeAsync(name);
         await cut.Find("[name=parent]").ChangeAsync(oben.ToString());
-        cut.WaitForAssertion(() => Assert.True(cut.Find($"[name=merkmal-{geerbt}]").HasAttribute("disabled")));
-        await cut.Find($"[name=merkmal-{eigen}]").ChangeAsync(true);
+        cut.WaitForAssertion(() => Assert.Contains("geerbt", cut.Find($"[data-merkmal='{geerbt}']").TextContent));
+        Assert.Empty(cut.FindAll($"[data-merkmal='{geerbt}'] button"));
+        Assert.Empty(cut.FindAll($"[name=merkmal-neu] option[value='{geerbt}']"));
+        await cut.Find("[name=merkmal-neu]").ChangeAsync(eigen.ToString());
+        await cut.Find("[data-aktion=merkmal-hinzu]").ClickAsync();
         await SpeichernAsync(cut);
 
         var satz = (await ListeAsync<FamilieDto>("familien")).Single(x => x.Bezeichnung == name);
@@ -231,9 +234,39 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         Assert.Equal([eigen], (await _client.HolenAsync<List<MerkmalDto>>($"api/familien/{satz.Id}/merkmale?nurEigene=true")).Select(m => m.Id));
 
         var aendern = Oeffnen<FamilieDialog>(satz);
-        await aendern.Find($"[name=merkmal-{eigen}]").ChangeAsync(false);
+        await aendern.Find($"[data-merkmal='{eigen}'] [data-aktion=entfernen]").ClickAsync();
         await SpeichernAsync(aendern);
         Assert.Equal([geerbt], (await _client.HolenAsync<List<MerkmalDto>>($"api/familien/{satz.Id}/merkmale")).Select(m => m.Id));
+    }
+
+    [Fact]
+    public async Task Reihenfolge_der_Merkmale_mit_Pfeilen_aendern()
+    {
+        var (a, b, c, doppelt) = (await MerkmalAsync(), await MerkmalAsync(), await MerkmalAsync(), await MerkmalAsync());
+        var oben = await FamilieAsync();
+        await _client.AendernAsync($"api/familien/{oben}/merkmale", new[] { doppelt });
+        var name = Name("F");
+        var familie = await FamilieAsync(name, oben);
+        await _client.AendernAsync($"api/familien/{familie}/merkmale", new[] { a, doppelt, b, c });
+        var satz = (await ListeAsync<FamilieDto>("familien")).Single(x => x.Id == familie);
+
+        var cut = Oeffnen<FamilieDialog>(satz);
+        int[] Liste() => [.. cut.FindAll("[data-merkmal]").Select(x => int.Parse(x.GetAttribute("data-merkmal")!))];
+        AngleSharp.Dom.IElement Knopf(int id, string aktion) => cut.Find($"[data-merkmal='{id}'] [data-aktion={aktion}]");
+        cut.WaitForAssertion(() => Assert.Equal([a, b, c, doppelt], Liste()));
+        Assert.True(Knopf(a, "hoch").HasAttribute("disabled"));
+        Assert.True(Knopf(c, "runter").HasAttribute("disabled"));
+
+        await Knopf(c, "hoch").ClickAsync();
+        await Knopf(c, "hoch").ClickAsync();
+        await Knopf(a, "runter").ClickAsync();
+        Assert.Equal([c, b, a, doppelt], Liste());
+        await SpeichernAsync(cut);
+
+        async Task<IEnumerable<int>> Gespeichert(string zusatz) =>
+            (await _client.HolenAsync<List<MerkmalDto>>($"api/familien/{familie}/merkmale{zusatz}")).Select(m => m.Id);
+        Assert.Equal([c, b, a, doppelt], await Gespeichert(""));
+        Assert.Contains(doppelt, await Gespeichert("?nurEigene=true"));
     }
 
     [Fact]
@@ -321,28 +354,142 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
     }
 
     [Fact]
-    public async Task Stueckliste_mit_Position_anlegen_und_Position_entfernen()
+    public async Task Stueckliste_unter_der_Liste_anlegen_und_pflegen()
     {
-        var teilName = Name("Teil");
-        await _client.AnlegenAsync("api/teile", new TeilEingabe(teilName, await FamilieAsync()));
-        var name = Name("SL");
-        var cut = Oeffnen<StuecklisteDialog>();
+        var (teilName, anderes, name, kategorie) = (Name("Teil"), Name("Teil"), Name("SL"), Name("Kat"));
+        var familie = await FamilieAsync();
+        await _client.AnlegenAsync("api/teile", new TeilEingabe(teilName, familie, "Elko"));
+        await _client.AnlegenAsync("api/teile", new TeilEingabe(anderes, familie));
+        var kategorieId = await _client.AnlegenAsync("api/stuecklistenkategorien", new StammEingabe(kategorie));
+        await _client.AnlegenAsync("api/stuecklisten", new StuecklisteEingabe(Name("Ohne")));
+        var cut = Render<Stuecklisten>();
+        string[] Zeilen() => [.. cut.FindAll(".app-teile tbody tr").Select(z => z.Children[1].TextContent)];
+        cut.WaitForElement($"[name=kategorie-filter] option[value='{kategorieId}']");
+        Assert.DoesNotContain("Bearbeiten", cut.Markup);
+        Assert.Empty(cut.FindAll("input[name=spalte-Bezeichnung]"));
+
+        // Suche und Filter dürfen die neue Stückliste nicht verstecken.
+        await cut.Find("[name=kategorie-filter]").ChangeAsync("0");
+        await cut.Find(".app-suche[type=search]").InputAsync("gibt es nicht");
+        await cut.Find("[data-aktion=neu]").ClickAsync();
+        Assert.Empty(cut.FindAll("[data-bereich=positionen]"));
         await cut.Find("[name=bezeichnung]").ChangeAsync(name);
-        await cut.Find("[name=teil-suche]").InputAsync(teilName);
-        await cut.WaitForElement("[data-aktion=teil-waehlen]").ClickAsync();
+        await cut.Find("[name=kategorie]").ChangeAsync(kategorieId.ToString());
+        await cut.Find("[data-bereich=kopf]").SubmitAsync();
+        cut.WaitForElement("[data-bereich=positionen]");
+        var satz = (await ListeAsync<StuecklisteDto>("stuecklisten")).Single(x => x.Bezeichnung == name);
+        Assert.Equal(kategorieId, satz.KategorieId);
+        Assert.Equal($"{satz.Id} · {name}", cut.Find(".app-detail h2").TextContent);
+        Assert.Contains(name, Zeilen());
+        await cut.Find("[name=kategorie-filter]").ChangeAsync(kategorieId.ToString());
+        Assert.Equal([name], Zeilen());
+
+        Task<List<PositionDto>> Positionen() => _client.HolenAsync<List<PositionDto>>($"api/stuecklisten/{satz.Id}/positionen");
+        Task Speichern() => cut.Find("[data-bereich=positionen] form").SubmitAsync();
+        void ZeilenAnzahl(int n) => cut.WaitForAssertion(() => Assert.Equal(n, cut.FindAll("[data-bereich=positionen] tbody tr").Count));
+        async Task TeilWaehlen(string teil)
+        {
+            await cut.Find("[name=teil-suche]").InputAsync(teil);
+            await cut.WaitForElement("[data-aktion=teil-waehlen]").ClickAsync();
+            Assert.Equal(teil, cut.Find("[name=teil-suche]").GetAttribute("value"));
+        }
+        await Speichern();
+        cut.WaitForAssertion(() => Assert.Contains("aus der Trefferliste", cut.Find("[role=alert]").TextContent));
+        await TeilWaehlen(teilName);
         await cut.Find("[name=menge]").ChangeAsync("2");
         await cut.Find("[name=position]").ChangeAsync("C1");
-        await cut.Find("[data-aktion=position-hinzu]").ClickAsync();
-        await SpeichernAsync(cut);
+        await Speichern();
+        ZeilenAnzahl(1);
+        Assert.Equal("", cut.Find("[name=teil-suche]").GetAttribute("value") ?? "");
+        await TeilWaehlen(anderes);
+        await cut.Find("[name=variante]").ChangeAsync("Kein Ausgang");
+        await Speichern();
+        ZeilenAnzahl(2);
+        Assert.Single(cut.FindAll("#varianten option"));
 
-        var satz = (await ListeAsync<StuecklisteDto>("stuecklisten")).Single(x => x.Bezeichnung == name);
-        var pos = Assert.Single(await _client.HolenAsync<List<PositionDto>>($"api/stuecklisten/{satz.Id}/positionen"));
-        Assert.Equal((teilName, 2m, "C1"), (pos.Teil, pos.Menge, pos.Position));
+        // Abbrechen verwirft auch einen Suchtext ohne gewähltes Teil.
+        await cut.Find("[data-bereich=positionen] tbody tr").ClickAsync();
+        await cut.Find("[name=teil-suche]").InputAsync(anderes);
+        cut.WaitForElement("[data-aktion=teil-waehlen]");
+        await cut.Find("[data-aktion=position-abbrechen]").ClickAsync();
+        Assert.Equal("", cut.Find("[name=teil-suche]").GetAttribute("value") ?? "");
+        Assert.Empty(cut.FindAll("[data-aktion=teil-waehlen]"));
 
-        var aendern = Oeffnen<StuecklisteDialog>(satz);
-        await aendern.Find("[data-aktion=position-weg]").ClickAsync();
-        await SpeichernAsync(aendern);
-        Assert.Empty(await _client.HolenAsync<List<PositionDto>>($"api/stuecklisten/{satz.Id}/positionen"));
+        // Ungespeicherte Kopfdaten überstehen das Ändern einer Position.
+        await cut.Find("[name=beschreibung]").ChangeAsync("neu");
+        await cut.FindAll("[data-bereich=positionen] tbody tr").Single(z => z.TextContent.Contains("C1")).ClickAsync();
+        Assert.Equal((teilName, "2"), (cut.Find("[name=teil-suche]").GetAttribute("value"), cut.Find("[name=menge]").GetAttribute("value")));
+        await cut.Find("[name=menge]").ChangeAsync("3");
+        await Speichern();
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[data-aktion=position-entfernen]")));
+        Assert.Equal([(3m, "C1", null), (1m, null, "Kein Ausgang")], (await Positionen()).OrderByDescending(p => p.Menge).Select(p => (p.Menge, p.Position, p.Variante)));
+        Assert.Equal("neu", cut.Find("[name=beschreibung]").GetAttribute("value"));
+
+        await cut.FindAll("[data-bereich=positionen] tbody tr").Single(z => z.TextContent.Contains("C1")).ClickAsync();
+        await cut.Find("[data-aktion=position-entfernen]").ClickAsync();
+        await cut.WaitForElement("dialog form").SubmitAsync();
+        ZeilenAnzahl(1);
+        Assert.Equal("Kein Ausgang", Assert.Single(await Positionen()).Variante);
+    }
+
+    [Fact]
+    public async Task Stueckliste_pruefen_und_ausbuchen()
+    {
+        var familie = await FamilieAsync();
+        var (a, b) = (await _client.AnlegenAsync("api/teile", new TeilEingabe(Name("A"), familie)), await _client.AnlegenAsync("api/teile", new TeilEingabe(Name("B"), familie)));
+        var (ort1, ort2) = (await _client.AnlegenAsync("api/lagerorte", new StammEingabe(Name("O1"))), await _client.AnlegenAsync("api/lagerorte", new StammEingabe(Name("O2"))));
+        Task Zugang(int teil, int ort, decimal menge) => _client.AnlegenAsync("api/buchungen", new BuchungEingabe(teil, ort, Buchungsart.Zugang, menge, "test"));
+        await Zugang(a, ort1, 3);
+        await Zugang(a, ort2, 9);
+        await Zugang(b, ort1, 1);
+        var name = Name("SL");
+        var liste = await _client.AnlegenAsync("api/stuecklisten", new StuecklisteEingabe(name));
+        await _client.AnlegenAsync($"api/stuecklisten/{liste}/positionen", new PositionEingabe(a, 2));
+        await _client.AnlegenAsync($"api/stuecklisten/{liste}/positionen", new PositionEingabe(b, 1, null, "V&1"));
+
+        var cut = Render<Stuecklisten>();
+        await cut.WaitForElement(".app-suche[type=search]").InputAsync(name);
+        await cut.WaitForElement(".app-teile tbody tr").ClickAsync();
+        cut.WaitForAssertion(() => Assert.False(cut.Find("[data-aktion=pruefen]").HasAttribute("disabled")));
+        void Bedarf(int zeilen, string text) => cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(zeilen, cut.FindAll("[data-bereich=bedarf] tbody tr").Count);
+            Assert.Contains(text, cut.Find("dialog [role=status]").TextContent);
+        });
+
+        await cut.Find("[data-aktion=pruefen]").ClickAsync();
+        Bedarf(1, "Alle Teile");
+        Assert.Empty(cut.FindAll("dialog [type=submit]"));
+        await cut.Find("dialog [name=variante]").ChangeAsync("V&1");
+        Bedarf(2, "Alle Teile");
+        await cut.Find("dialog [name=anzahl]").ChangeAsync("2");
+        Bedarf(2, "1 von 2 Teilen ist nicht");
+        await cut.Find("dialog [name=anzahl]").ChangeAsync("0");
+        cut.WaitForAssertion(() => Assert.Contains("ab 1", cut.Find("dialog [role=alert]").TextContent));
+        await cut.Find("dialog [data-aktion=abbrechen]").ClickAsync();
+
+        await cut.Find("[data-aktion=ausbuchen]").ClickAsync();
+        Bedarf(1, "Alle Teile");
+        await cut.Find("dialog [name=anzahl]").ChangeAsync("2");
+        await cut.Find("dialog [name=variante]").ChangeAsync("V&1");
+        Bedarf(2, "1 von 2 Teilen ist nicht");
+        Assert.True(cut.Find("dialog [type=submit]").HasAttribute("disabled"));
+        await cut.Find("dialog [name=anzahl]").ChangeAsync("1");
+        Bedarf(2, "Alle Teile");
+        Assert.Equal("2", cut.Find($"[name=entnahme-{a}-{ort1}]").GetAttribute("value"));
+        await cut.Find("dialog [name=benutzer]").ChangeAsync("Max");
+        await cut.Find($"[name=entnahme-{a}-{ort1}]").ChangeAsync("1");
+        await cut.Find("dialog form").SubmitAsync();
+        cut.WaitForAssertion(() => Assert.Contains("eingetragen sind 1", cut.Find("dialog [role=alert]").TextContent));
+        await cut.Find($"[name=entnahme-{a}-{ort2}]").ChangeAsync("1");
+        await cut.Find("dialog form").SubmitAsync();
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Empty(cut.FindAll("dialog"));
+            Assert.Contains("2 Teile ausgebucht", cut.Find(".app-detail [role=status]").TextContent);
+        });
+        Assert.Equal([2m, 8m], (await _client.HolenAsync<TeilDetail>($"api/teile/{a}")).Bestaende.Select(x => x.Menge).Order());
+        Assert.Empty((await _client.HolenAsync<TeilDetail>($"api/teile/{b}")).Bestaende);
     }
 
     [Fact]
@@ -363,7 +510,7 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
     [Theory]
     [InlineData(typeof(Teile))]
     [InlineData(typeof(Lagerorte))]
-    [InlineData(typeof(Stuecklisten))]
+    [InlineData(typeof(StuecklisteKategorien))]
     [InlineData(typeof(Familien))]
     [InlineData(typeof(Merkmale))]
     [InlineData(typeof(Kataloge))]
@@ -648,10 +795,11 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         cut.WaitForAssertion(() => Assert.Contains("größer als 0", cut.Find("dialog [role=alert]").TextContent));
         await cut.Find("dialog [name=menge]").ChangeAsync("3");
         await cut.Find("dialog [name=position]").ChangeAsync("C7");
+        await cut.Find("dialog [name=variante]").ChangeAsync("Kein Ausgang");
         await cut.Find("dialog form").SubmitAsync();
         Erwartet("C7");
         var pos = Assert.Single(await Positionen());
-        Assert.Equal((teil, 3m, "C7"), (pos.TeilId, pos.Menge, pos.Position));
+        Assert.Equal((teil, 3m, "C7", "Kein Ausgang"), (pos.TeilId, pos.Menge, pos.Position, pos.Variante));
 
         await cut.Find("[data-aktion=zuordnung-entfernen]").ClickAsync();
         Assert.Contains(name, cut.WaitForElement("dialog").TextContent);
@@ -740,7 +888,8 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         var seiten = typeof(MainLayout).Assembly.GetTypes()
             .SelectMany(t => t.GetCustomAttributes(typeof(RouteAttribute), false)).Select(r => ((RouteAttribute)r).Template);
         Assert.Equal(seiten.Order(), links.Order());
-        Assert.Equal(7, links.Count(l => l.StartsWith("/stammdaten/")));
+        Assert.Equal(6, links.Count(l => l.StartsWith("/stammdaten/")));
+        Assert.Contains("/lagerorte", links);
     }
 
     [Fact]
@@ -763,6 +912,197 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         Assert.Equal(["Stammdaten"], OffeneGruppen(cut));
         navigation.NavigateTo("auftraege");
         cut.WaitForAssertion(() => Assert.Equal(["Auftrag"], OffeneGruppen(cut)));
+    }
+
+    [Fact]
+    public async Task Lagerorte_nach_Belegung_filtern_und_eingebuchte_Teile_zeigen()
+    {
+        var praefix = Name("Ort");
+        var familie = await FamilieAsync();
+        var (nameA, nameB) = (Name("TeilA"), Name("TeilB"));
+        var a = await _client.AnlegenAsync("api/teile", new TeilEingabe(nameA, familie));
+        var b = await _client.AnlegenAsync("api/teile", new TeilEingabe(nameB, familie));
+        Task<int> Ort(string name) => _client.AnlegenAsync("api/lagerorte", new StammEingabe($"{praefix}-{name}"));
+        Task Zugang(int teil, int ort, decimal menge) =>
+            _client.AnlegenAsync("api/buchungen", new BuchungEingabe(teil, ort, Buchungsart.Zugang, menge, "test"));
+        await Ort("leer");
+        var (einfach, mehrfach) = (await Ort("einfach"), await Ort("mehrfach"));
+        await Zugang(a, einfach, 7);
+        await Zugang(a, mehrfach, 1);
+        await Zugang(b, mehrfach, 5);
+
+        var cut = Render<Lagerorte>();
+        await cut.WaitForElement("input[type=search]").InputAsync(praefix);
+        string[] Orte() => [.. cut.FindAll(".app-teile tbody tr").Select(z => z.Children[0].TextContent[(praefix.Length + 1)..])];
+        Task Haken(string name, bool an) => cut.Find($"input[name={name}]").ChangeAsync(an);
+        Task Waehlen(string ort) => cut.FindAll(".app-teile tbody tr").Single(z => z.TextContent.Contains($"{praefix}-{ort}")).ClickAsync();
+        cut.WaitForAssertion(() => Assert.Equal(["einfach", "leer", "mehrfach"], Orte()));
+
+        await Haken("nur-leere", true);
+        Assert.Equal(["leer"], Orte());
+        await Haken("nur-belegte", true);
+        Assert.Equal(["einfach", "mehrfach"], Orte());
+        Assert.False(cut.Find("input[name=nur-leere]").HasAttribute("checked"));
+        await Haken("nur-mehrfache", true);
+        Assert.Equal(["mehrfach"], Orte());
+        await Haken("nur-mehrfache", false);
+        Assert.Equal(["einfach", "leer", "mehrfach"], Orte());
+
+        Assert.Empty(cut.FindAll(".app-detail"));
+        await Waehlen("mehrfach");
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".app-detail tbody tr").Count));
+        await Waehlen("einfach");
+        cut.WaitForAssertion(() =>
+        {
+            var zeile = Assert.Single(cut.FindAll(".app-detail tbody tr"));
+            Assert.Contains(nameA, zeile.TextContent);
+            Assert.Equal("7", zeile.Children[^1].TextContent);
+        });
+        await Waehlen("leer");
+        cut.WaitForAssertion(() => Assert.Contains("Keine Teile eingebucht", cut.Find(".app-detail").TextContent));
+
+        // Ein ausgefilterter Lagerort bleibt nicht mit seinen Teilen stehen.
+        await Haken("nur-belegte", true);
+        Assert.Empty(cut.FindAll(".app-detail"));
+    }
+
+    [Fact]
+    public async Task Teile_sortieren_und_Spalten_ausblenden()
+    {
+        var familie = await FamilieAsync();
+        var (a, b, ort) = (Name("A"), Name("B"), Name("Ort"));
+        await _client.AnlegenAsync("api/teile", new TeilEingabe(a, familie));
+        var teil = await _client.AnlegenAsync("api/teile", new TeilEingabe(b, familie));
+        await _client.AnlegenAsync("api/buchungen", new BuchungEingabe(teil, await _client.AnlegenAsync("api/lagerorte", new StammEingabe(ort)), Buchungsart.Zugang, 5, "test"));
+        // Der Browser hat sich eine ausgeblendete und eine inzwischen unbekannte Spalte gemerkt.
+        JSInterop.Setup<string?>("localStorage.getItem", "spalten-teile").SetResult("MaxBestand,Entfernt");
+
+        var cut = Render<Teile>();
+        cut.WaitForElement($"option[value='{familie}']");
+        await cut.Find("[aria-label=Teile-Familie]").ChangeAsync(familie.ToString());
+        cut.WaitForAssertion(() => Assert.Equal([a, b], Treffer(cut)));
+        Task Kopf(string titel) => cut.FindAll(".app-teile th .app-sortieren").Single(k => k.TextContent.StartsWith(titel)).ClickAsync();
+        string[] Koepfe() => [.. cut.FindAll(".app-teile th .app-sortieren").Select(k => k.FirstChild!.TextContent)];
+        Assert.Equal(["Teil", "Beschreibung", "Teile-Familie", "Bestand", "min. Bestand", "Mangel", "Letzte Buchung", "Letzter Lagerort"], Koepfe());
+        var zeile = cut.FindAll(".app-teile tbody tr")[1];
+        Assert.Equal(ort, zeile.Children[7].TextContent.Trim());
+        Assert.NotNull(zeile.Children[7].QuerySelector(".app-zugang [aria-label=Eingebucht]"));
+        Assert.StartsWith(ort, zeile.Children[7].InnerHtml.Trim());
+        Assert.Empty(cut.FindAll(".app-teile tbody tr")[0].QuerySelectorAll(".app-buchungsart"));
+        Assert.Matches(@"^\d\d\.\d\d\.\d{4} \d\d:\d\d$", zeile.Children[6].TextContent);
+
+        // Leere Werte bleiben in beiden Richtungen am Ende.
+        await Kopf("Letzte Buchung");
+        cut.WaitForAssertion(() => Assert.Equal([b, a], Treffer(cut)));
+        Assert.Equal("ascending", cut.Find(".app-teile th[aria-sort]").GetAttribute("aria-sort"));
+        await Kopf("Bestand");
+        cut.WaitForAssertion(() => Assert.Equal([a, b], Treffer(cut)));
+        await Kopf("Bestand");
+        cut.WaitForAssertion(() => Assert.Equal([b, a], Treffer(cut)));
+
+        // Die Auswahl gehört zur Tabelle, nicht neben „Neues Teil“.
+        Assert.NotNull(cut.Find(".app-teile thead th.app-aktion [popovertarget=spalten-teile]"));
+        Assert.Empty(cut.FindAll(".es-toolbar .app-spaltenknopf"));
+        await cut.Find("input[name=spalte-Mangel]").ChangeAsync(false);
+        await cut.Find("input[name=spalte-MaxBestand]").ChangeAsync(true);
+        Assert.Contains("max. Bestand", Koepfe());
+        Assert.DoesNotContain("Mangel", Koepfe());
+        Assert.Equal("Mangel", JSInterop.Invocations["localStorage.setItem"][^1].Arguments[1]);
+    }
+
+    [Fact]
+    public async Task Letzter_Lagerort_zeigt_einen_Abgang()
+    {
+        var familie = await FamilieAsync();
+        var teil = await _client.AnlegenAsync("api/teile", new TeilEingabe(Name("T"), familie));
+        var ort = await _client.AnlegenAsync("api/lagerorte", new StammEingabe(Name("Ort")));
+        foreach (var art in new[] { Buchungsart.Zugang, Buchungsart.Abgang })
+            await _client.AnlegenAsync("api/buchungen", new BuchungEingabe(teil, ort, art, 5, "test"));
+
+        var cut = Render<Teile>();
+        cut.WaitForElement($"option[value='{familie}']");
+        await cut.Find("[aria-label=Teile-Familie]").ChangeAsync(familie.ToString());
+        cut.WaitForAssertion(() => Assert.Single(Treffer(cut)));
+        Assert.NotNull(cut.Find(".app-teile tbody .app-abgang [aria-label=Ausgebucht]"));
+        Assert.Empty(cut.FindAll(".app-teile tbody .app-zugang"));
+    }
+
+    [Fact]
+    public async Task Buchungen_eines_Teils_ansehen_und_filtern()
+    {
+        var name = Name("T");
+        var (familie, ort) = (await FamilieAsync(), Name("Ort"));
+        var teil = await _client.AnlegenAsync("api/teile", new TeilEingabe(name, familie));
+        var ortId = await _client.AnlegenAsync("api/lagerorte", new StammEingabe(ort));
+        await _client.AnlegenAsync("api/buchungen", new BuchungEingabe(teil, ortId, Buchungsart.Zugang, 5, "test", "geliefert"));
+        await _client.AnlegenAsync("api/buchungen", new BuchungEingabe(teil, ortId, Buchungsart.Abgang, 2, "test", "verbaut"));
+        var anderes = await _client.AnlegenAsync("api/teile", new TeilEingabe(Name("Anderes"), familie));
+        await _client.AnlegenAsync("api/buchungen", new BuchungEingabe(anderes, ortId, Buchungsart.Zugang, 7, "test", "fremd"));
+
+        var teile = Render<Teile>();
+        teile.WaitForElement($"option[value='{familie}']");
+        await teile.Find("[aria-label=Teile-Familie]").ChangeAsync(familie.ToString());
+        teile.WaitForAssertion(() => Assert.Equal(2, Treffer(teile).Length));
+        await teile.FindAll(".app-teile tbody tr").Single(z => z.TextContent.Contains(name)).ClickAsync();
+        var ziel = teile.WaitForElement("[data-aktion=historie]").GetAttribute("href")!;
+
+        var navigation = Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo(ziel);
+        var cut = Render<Buchungen>();
+        void Erwartet(params string[] bemerkungen) =>
+            cut.WaitForAssertion(() => Assert.Equal(bemerkungen, cut.FindAll("tbody tr").Select(z => z.Children[6].TextContent)));
+        Erwartet("verbaut", "geliefert");
+        Assert.Contains(name, cut.Find("[data-bereich=teil]").TextContent);
+        var zeile = cut.Find("tbody tr");
+        Assert.Matches(@"^\d\d\.\d\d\.\d{4} \d\d:\d\d$", zeile.Children[0].TextContent);
+        Assert.Equal([name, ort, "2"], new[] { 1, 2, 4 }.Select(i => zeile.Children[i].TextContent));
+        Assert.NotNull(zeile.QuerySelector(".app-abgang"));
+
+        await cut.Find("[name=art]").ChangeAsync("Zugang");
+        Erwartet("geliefert");
+        await cut.Find("[name=art]").ChangeAsync("");
+        Erwartet("verbaut", "geliefert");
+
+        // Der letzte Tag zählt mit.
+        var heute = DateOnly.ParseExact(Zeit.Anzeigen(DateTime.UtcNow)[..10], "dd.MM.yyyy");
+        await cut.Find("[name=von]").ChangeAsync(heute.AddDays(-1).ToString("yyyy-MM-dd"));
+        await cut.Find("[name=bis]").ChangeAsync(heute.ToString("yyyy-MM-dd"));
+        Erwartet("verbaut", "geliefert");
+        await cut.Find("[name=bis]").ChangeAsync(heute.AddDays(-1).ToString("yyyy-MM-dd"));
+        cut.WaitForAssertion(() => Assert.Contains("Keine Buchungen gefunden", cut.Markup));
+        await cut.Find("[name=bis]").ChangeAsync("");
+
+        // Ohne Teil in der Adresse erscheinen auch die anderen.
+        navigation.NavigateTo("buchungen");
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[data-bereich=teil]")));
+        await cut.Find("input[type=search]").InputAsync(ort);
+        Erwartet("fremd", "verbaut", "geliefert");
+    }
+
+    [Fact]
+    public async Task Lagerorte_nach_letzter_Buchung_sortieren()
+    {
+        var praefix = Name("Ort");
+        Task<int> Ort(string name) => _client.AnlegenAsync("api/lagerorte", new StammEingabe($"{praefix}-{name}"));
+        await Ort("a");
+        var (b, c) = (await Ort("b"), await Ort("c"));
+        var name = Name("Teil");
+        var teil = await _client.AnlegenAsync("api/teile", new TeilEingabe(name, await FamilieAsync()));
+        foreach (var ort in new[] { c, b })
+            await _client.AnlegenAsync("api/buchungen", new BuchungEingabe(teil, ort, Buchungsart.Zugang, 1, "test"));
+
+        var cut = Render<Lagerorte>();
+        await cut.WaitForElement("input[type=search]").InputAsync(praefix);
+        string[] Orte() => [.. cut.FindAll(".app-teile tbody tr").Select(z => z.Children[0].TextContent[^1..])];
+        Task Kopf() => cut.FindAll(".app-teile th .app-sortieren").Single(k => k.TextContent.StartsWith("Letzte Buchung")).ClickAsync();
+        cut.WaitForAssertion(() => Assert.Equal(["a", "b", "c"], Orte()));
+        Assert.Equal(name, cut.FindAll(".app-teile tbody tr")[1].Children[3].TextContent);
+        await Kopf();
+        Assert.Equal(["c", "b", "a"], Orte());
+        await Kopf();
+        Assert.Equal(["b", "c", "a"], Orte());
+        await cut.Find("input[name='spalte-Letztes Teil']").ChangeAsync(false);
+        Assert.DoesNotContain(name, cut.Find(".app-teile").TextContent);
     }
 
     [Theory]

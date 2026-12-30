@@ -1,0 +1,21 @@
+@* Spaltenköpfe zum Sortieren. *@
+@typeparam T
+
+@foreach (var spalte in Tabelle.Sichtbare)
+{
+    var sortiert = spalte == Tabelle.Sortierung;
+    <th @key="spalte" class="@(spalte.Zahl ? "es-number" : null)" aria-sort="@(sortiert ? Tabelle.Absteigend ? "descending" : "ascending" : null)">
+        <button type="button" class="app-sortieren" @onclick="() => SortierenAsync(spalte)">@spalte.Titel<span aria-hidden="true">@(sortiert ? Tabelle.Absteigend ? "▼" : "▲" : null)</span></button>
+    </th>
+}
+
+@code {
+    [Parameter, EditorRequired] public Tabelle<T> Tabelle { get; set; } = null!;
+    [Parameter, EditorRequired] public EventCallback Geaendert { get; set; }
+
+    private Task SortierenAsync(Spalte<T> spalte)
+    {
+        Tabelle.SortierenNach(spalte);
+        return Geaendert.InvokeAsync();
+    }
+}

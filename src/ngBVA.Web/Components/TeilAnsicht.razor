@@ -14,6 +14,7 @@
             <h3 class="es-card-title">Lagerorte</h3>
             <div class="app-kartenaktionen">
                 <button type="button" class="es-button es-button-compact" data-aktion="buchen" disabled="@(!Detail.Teil.AktivKz)" @onclick="() => _buchen = true">Buchen</button>
+                <a class="es-button es-button-compact" data-aktion="historie" title="Alle Buchungen dieses Teils" href="@($"buchungen?teilId={Detail.Teil.Id}")">Historie</a>
             </div>
             @if (Detail.Bestaende.Count == 0)
             {
@@ -22,12 +23,12 @@
             else
             {
                 <table class="es-table">
-                    <thead><tr><th>Lagerort</th><th class="es-number">Bestand</th></tr></thead>
+                    <thead><tr><TabellenKopf Tabelle="_lagerorte" Geaendert="StateHasChanged" /></tr></thead>
                     <tbody>
-                        @foreach (var zeile in Detail.Bestaende)
+                        @foreach (var zeile in _lagerorte.Ordnen(Detail.Bestaende))
                         {
                             <tr class="@(zeile.LagerortId == _lagerortId ? "app-gewaehlt" : null)" tabindex="0" aria-current="@(zeile.LagerortId == _lagerortId ? "true" : null)"
-                                @onclick="() => Umschalten(zeile.LagerortId)" @onkeydown="e => Taste(e, () => Umschalten(zeile.LagerortId))"><td>@zeile.Lagerort</td><td class="es-number">@ZahlEingabe.Anzeigen(zeile.Menge)</td></tr>
+                                @onclick="() => Umschalten(zeile.LagerortId)" @onkeydown="e => Taste(e, () => Umschalten(zeile.LagerortId))"><TabellenZellen Tabelle="_lagerorte" Satz="zeile" /></tr>
                         }
                     </tbody>
                 </table>
@@ -47,12 +48,12 @@
             else
             {
                 <table class="es-table">
-                    <thead><tr><th>Lieferant</th><th>Artikelnr</th><th class="es-number">Einzelpreis</th></tr></thead>
+                    <thead><tr><TabellenKopf Tabelle="_optionen" Geaendert="StateHasChanged" /></tr></thead>
                     <tbody>
-                        @foreach (var zeile in Detail.Lieferanten)
+                        @foreach (var zeile in _optionen.Ordnen(Detail.Lieferanten))
                         {
                             <tr class="@(zeile == _option ? "app-gewaehlt" : null)" tabindex="0" aria-current="@(zeile == _option ? "true" : null)"
-                                @onclick="() => OptionUmschalten(zeile)" @onkeydown="e => Taste(e, () => OptionUmschalten(zeile))"><td>@zeile.Lieferant</td><td>@zeile.Artikelnummer</td><td class="es-number">@zeile.Einzelpreis.ToString("N2") €</td></tr>
+                                @onclick="() => OptionUmschalten(zeile)" @onkeydown="e => Taste(e, () => OptionUmschalten(zeile))"><TabellenZellen Tabelle="_optionen" Satz="zeile" /></tr>
                         }
                     </tbody>
                 </table>
@@ -72,12 +73,12 @@
             else
             {
                 <table class="es-table">
-                    <thead><tr><th>Stückliste</th><th>Position</th><th class="es-number">Menge</th></tr></thead>
+                    <thead><tr><TabellenKopf Tabelle="_stuecklisten" Geaendert="StateHasChanged" /></tr></thead>
                     <tbody>
-                        @foreach (var zeile in Detail.Stuecklisten)
+                        @foreach (var zeile in _stuecklisten.Ordnen(Detail.Stuecklisten))
                         {
                             <tr class="@(zeile == _zuordnung ? "app-gewaehlt" : null)" tabindex="0" aria-current="@(zeile == _zuordnung ? "true" : null)"
-                                @onclick="() => ZuordnungUmschalten(zeile)" @onkeydown="e => Taste(e, () => ZuordnungUmschalten(zeile))"><td>@zeile.Stueckliste</td><td>@zeile.Position</td><td class="es-number">@ZahlEingabe.Anzeigen(zeile.Menge)</td></tr>
+                                @onclick="() => ZuordnungUmschalten(zeile)" @onkeydown="e => Taste(e, () => ZuordnungUmschalten(zeile))"><TabellenZellen Tabelle="_stuecklisten" Satz="zeile" /></tr>
                         }
                     </tbody>
                 </table>
@@ -161,6 +162,12 @@ else if (_dokumentDialog == Pflege.Entfernen && _dokument is not null)
 @code {
     private enum Pflege { Neu, Aendern, Entfernen }
 
+    private readonly Tabelle<TeilBestandZeile> _lagerorte = new(new("Lagerort", x => x.Lagerort), new("Bestand", x => x.Menge) { Zahl = true });
+    private readonly Tabelle<TeilLieferantZeile> _optionen = new(new("Lieferant", x => x.Lieferant), new("Artikelnr", x => x.Artikelnummer),
+        new("Einzelpreis", x => x.Einzelpreis) { Zahl = true, Inhalt = x => @<text>@x.Einzelpreis.ToString("N2") €</text> });
+    private readonly Tabelle<TeilStuecklisteZeile> _stuecklisten = new(new("Stückliste", x => x.Stueckliste), new("Position", x => x.Position),
+        new("Variante", x => x.Variante), new("Menge", x => x.Menge) { Zahl = true });
+
     private Pflege? _optionDialog;
     private TeilLieferantZeile? _option;
     private Pflege? _zuordnungDialog;
@@ -178,6 +185,8 @@ else if (_dokumentDialog == Pflege.Entfernen && _dokument is not null)
 
     protected override void OnInitialized()
     {
+        // Die günstigste Bestelloption zuerst.
+        _optionen.SortierenNach(_optionen.Sichtbare.Last());
         if (Anzahl(DokumentArt.Bild) == 0 && Anzahl(DokumentArt.Pdf) > 0)
             _art = DokumentArt.Pdf;
     }

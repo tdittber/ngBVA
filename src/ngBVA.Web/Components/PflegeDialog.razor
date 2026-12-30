@@ -20,8 +20,11 @@
             }
         </div>
         <div class="es-dialog-footer">
-            <button type="button" class="es-button" data-aktion="abbrechen" @onclick="AbbrechenAsync">Abbrechen</button>
-            <button type="submit" class="es-button es-button-primary" disabled="@(!_geladen || _laeuft)">@SpeichernText</button>
+            <button type="button" class="es-button" data-aktion="abbrechen" @onclick="AbbrechenAsync">@(Speichern is null ? "Schließen" : "Abbrechen")</button>
+            @if (Speichern is not null)
+            {
+                <button type="submit" class="es-button es-button-primary" disabled="@(!_geladen || _laeuft || Gesperrt)">@SpeichernText</button>
+            }
         </div>
     </form>
 </dialog>
@@ -39,7 +42,10 @@
     [Parameter] public RenderFragment? ChildContent { get; set; }
     /// <summary>Lädt Daten, bevor der Inhalt erscheint.</summary>
     [Parameter] public Func<Task>? Laden { get; set; }
-    [Parameter, EditorRequired] public Func<Task> Speichern { get; set; } = null!;
+    /// <summary>Ohne diese Aktion zeigt der Dialog nur etwas an.</summary>
+    [Parameter] public Func<Task>? Speichern { get; set; }
+    /// <summary>Speichern ist mit den aktuellen Angaben nicht möglich.</summary>
+    [Parameter] public bool Gesperrt { get; set; }
     [Parameter] public EventCallback Geschlossen { get; set; }
 
     protected override async Task OnInitializedAsync() =>
@@ -73,7 +79,7 @@
 
     private async Task SpeichernAsync()
     {
-        if (_laeuft || !_geladen)
+        if (_laeuft || !_geladen || Gesperrt || Speichern is null)
             return;
         _laeuft = true;
         var erfolgreich = await AusfuehrenAsync(Speichern);

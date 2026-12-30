@@ -1,0 +1,50 @@
+@* Eingebuchte Teile zum gewählten Lagerort. *@
+@inject ServiceClient Client
+
+<section class="app-detail" aria-label="Eingebuchte Teile in @Lagerort.Bezeichnung">
+    <h2 class="es-section-title">Eingebuchte Teile in @Lagerort.Bezeichnung</h2>
+    @if (_fehler is not null)
+    {
+        <div class="es-error-bar" role="alert">@_fehler <button type="button" class="es-button es-button-compact" @onclick="LadenAsync">Erneut versuchen</button></div>
+    }
+    else if (_teile is { Count: 0 })
+    {
+        <div class="es-info-bar">Keine Teile eingebucht.</div>
+    }
+    else if (_teile is not null)
+    {
+        <table class="es-table">
+            <thead><tr><TabellenKopf Tabelle="_tabelle" Geaendert="StateHasChanged" /></tr></thead>
+            <tbody>
+                @foreach (var teil in _tabelle.Ordnen(_teile))
+                {
+                    <tr><TabellenZellen Tabelle="_tabelle" Satz="teil" /></tr>
+                }
+            </tbody>
+        </table>
+    }
+</section>
+
+@code {
+    private readonly Tabelle<LagerortTeilZeile> _tabelle = new(
+        new("Teil", x => x.Teil), new("Beschreibung", x => x.Beschreibung), new("Teile-Familie", x => x.Familie), new("Bestand", x => x.Menge) { Zahl = true });
+    private List<LagerortTeilZeile>? _teile;
+    private string? _fehler;
+
+    [Parameter, EditorRequired] public LagerortDto Lagerort { get; set; } = null!;
+
+    protected override Task OnInitializedAsync() => LadenAsync();
+
+    private async Task LadenAsync()
+    {
+        try
+        {
+            _teile = await Client.HolenAsync<List<LagerortTeilZeile>>($"api/lagerorte/{Lagerort.Id}/teile");
+            _fehler = null;
+        }
+        catch (ServiceFehler e)
+        {
+            _fehler = e.Message;
+        }
+    }
+}

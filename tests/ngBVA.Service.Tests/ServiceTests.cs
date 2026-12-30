@@ -92,6 +92,62 @@ public class ServiceTests(ServiceFixture fixture) : IClassFixture<ServiceFixture
     }
 
     [Fact]
+    public async Task Suche_sortiert_nach_jeder_Spalte_mit_leeren_Werten_am_Ende()
+    {
+        var familie = await FamilieAsync();
+        var praefix = Name("Sort");
+        Task<int> Teil(string name, string? beschreibung, decimal min, decimal max) =>
+            NeuAsync("/api/teile", new TeilEingabe($"{praefix}-{name}", familie, beschreibung, min, max));
+        var (a, b, c) = (await Teil("a", "y", 5, 1), await Teil("b", null, 0, 3), await Teil("c", "x", 1, 2));
+        var (ort1, ort2) = (await NeuAsync("/api/lagerorte", new StammEingabe($"{praefix}-1")), await NeuAsync("/api/lagerorte", new StammEingabe($"{praefix}-2")));
+        await ZugangAsync(a, ort2, 2);
+        await ZugangAsync(c, ort1, 9);
+
+        async Task Erwartet(TeilSpalte spalte, int[] auf, int[] ab)
+        {
+            Assert.Equal(auf, await SuchenAsync(new { familieId = familie, sortierung = spalte }));
+            Assert.Equal(ab, await SuchenAsync(new { familieId = familie, sortierung = spalte, absteigend = true }));
+        }
+        await Erwartet(TeilSpalte.Bezeichnung, [a, b, c], [c, b, a]);
+        await Erwartet(TeilSpalte.Beschreibung, [c, a, b], [a, c, b]);
+        await Erwartet(TeilSpalte.Familie, [a, b, c], [a, b, c]);
+        await Erwartet(TeilSpalte.Bestand, [b, a, c], [c, a, b]);
+        await Erwartet(TeilSpalte.MinBestand, [b, c, a], [a, c, b]);
+        await Erwartet(TeilSpalte.MaxBestand, [a, c, b], [b, c, a]);
+        await Erwartet(TeilSpalte.Mangel, [b, c, a], [a, b, c]);
+        await Erwartet(TeilSpalte.LetzteBuchung, [a, c, b], [c, a, b]);
+        await Erwartet(TeilSpalte.LetzterLagerort, [c, a, b], [a, c, b]);
+
+        var zeile = (await HolenAsync($"/api/teile/{a}"))["teil"]!;
+        Assert.Equal($"{praefix}-2", (string)zeile["letzterLagerort"]!);
+        Assert.Equal("Zugang", (string)zeile["letzteBuchungsart"]!);
+        var orte = (await HolenAsync($"/api/lagerorte?suche={praefix}")).AsArray();
+        Assert.Equal([$"{praefix}-c", $"{praefix}-a"], orte.Select(o => (string)o!["letztesTeil"]!));
+        Assert.Equal((DateTime)zeile["letzteBuchungAm"]!, (DateTime)orte[1]!["letzteBuchungAm"]!);
+    }
+
+    [Fact]
+    public async Task Merkmale_eines_Teils_stehen_in_der_Reihenfolge_der_Familie()
+    {
+        var (familie, andere) = (await FamilieAsync(), await FamilieAsync());
+        var m = new int[3];
+        for (var i = 0; i < 3; i++)
+            m[i] = await NeuAsync("/api/merkmale", new MerkmalNeu(Name("M" + i), MerkmalTyp.Variabel));
+        async Task Zuordnen(int f, params int[] ids) => Assert.Equal(HttpStatusCode.NoContent, (await _http.PutAsJsonAsync($"/api/familien/{f}/merkmale", ids)).StatusCode);
+        var teil = await TeilAsync(familie);
+        async Task Erwartet(params int[] ids) =>
+            Assert.Equal(ids, (await HolenAsync($"/api/teile/{teil}"))["merkmale"]!.AsArray().Select(x => (int)x!["merkmalId"]!));
+
+        await Zuordnen(familie, m[2], m[0], m[1]);
+        foreach (var id in m)
+            await _http.PutAsJsonAsync($"/api/teile/{teil}/merkmale/{id}", new MerkmalwertEingabe(Zahl: 1));
+        await Erwartet(m[2], m[0], m[1]);
+        await Zuordnen(familie, m[1], m[2]);
+        await Erwartet(m[1], m[2], m[0]);
+        Assert.Equal(HttpStatusCode.Conflict, (await _http.PutAsJsonAsync($"/api/familien/{andere}/merkmale", new[] { 999999 })).StatusCode);
+    }
+
+    [Fact]
     public async Task Suche_filtert_nach_Merkmalen()
     {
         var familie = await FamilieAsync();
@@ -200,6 +256,57 @@ public class ServiceTests(ServiceFixture fixture) : IClassFixture<ServiceFixture
     }
 
     [Fact]
+    public async Task Buchungen_suchen_sortieren_und_blaettern()
+    {
+        var praefix = Name("Hist");
+        var familie = await FamilieAsync();
+        var (a, b) = (await NeuAsync("/api/teile", new TeilEingabe($"{praefix}-a", familie)), await NeuAsync("/api/teile", new TeilEingabe($"{praefix}-b", familie)));
+        var (ort1, ort2) = (await NeuAsync("/api/lagerorte", new StammEingabe($"{praefix}-1")), await NeuAsync("/api/lagerorte", new StammEingabe($"{praefix}-2")));
+        Task<int> Buchen(int teil, int ort, Buchungsart art, decimal menge, string benutzer, string? bemerkung = null) =>
+            NeuAsync("/api/buchungen", new BuchungEingabe(teil, ort, art, menge, benutzer, bemerkung));
+        var x = await Buchen(a, ort2, Buchungsart.Zugang, 5, "Zoe", "100%");
+        var y = await Buchen(b, ort1, Buchungsart.Zugang, 9, "Anna");
+        var z = await Buchen(a, ort2, Buchungsart.Abgang, 2, "Mia", "defekt");
+
+        async Task<BuchungenSeite> Suchen(object suche)
+        {
+            var antwort = await _http.PostAsJsonAsync("/api/buchungen/suche", suche);
+            Assert.Equal(HttpStatusCode.OK, antwort.StatusCode);
+            return (await antwort.Content.ReadFromJsonAsync<BuchungenSeite>())!;
+        }
+        async Task Erwartet(object suche, params int[] ids) => Assert.Equal(ids, (await Suchen(suche)).Zeilen.Select(t => t.Id));
+
+        await Erwartet(new { text = praefix }, z, y, x);
+        await Erwartet(new { text = $"{praefix}-1".ToUpperInvariant() }, y);
+        await Erwartet(new { teilId = a }, z, x);
+        await Erwartet(new { teilId = a, text = "%" }, x);
+        await Erwartet(new { teilId = a, text = "DEFEKT" }, z);
+        await Erwartet(new { teilId = a, buchungsart = "Zugang" }, x);
+
+        async Task Sortiert(BuchungSpalte spalte, int[] auf, int[] ab)
+        {
+            await Erwartet(new { text = praefix, sortierung = spalte, absteigend = false }, auf);
+            await Erwartet(new { text = praefix, sortierung = spalte, absteigend = true }, ab);
+        }
+        await Sortiert(BuchungSpalte.Zeitpunkt, [x, y, z], [z, y, x]);
+        await Sortiert(BuchungSpalte.Teil, [z, x, y], [y, z, x]);
+        await Sortiert(BuchungSpalte.Lagerort, [y, z, x], [z, x, y]);
+        await Sortiert(BuchungSpalte.Buchungsart, [z, y, x], [y, x, z]);
+        await Sortiert(BuchungSpalte.Menge, [z, x, y], [y, x, z]);
+        await Sortiert(BuchungSpalte.Benutzer, [y, z, x], [x, z, y]);
+        await Sortiert(BuchungSpalte.Bemerkung, [x, z, y], [z, x, y]);
+
+        var seite = await Suchen(new { text = praefix, seite = 2, seitenGroesse = 2 });
+        Assert.Equal((3, x), (seite.Gesamt, seite.Zeilen.Single().Id));
+
+        // Von zählt mit, Bis nicht mehr.
+        var mitte = (await Suchen(new { teilId = b })).Zeilen[0].Zeitpunkt;
+        await Erwartet(new { text = praefix, von = mitte }, z, y);
+        await Erwartet(new { text = praefix, bis = mitte }, x);
+        await Erwartet(new { text = praefix, von = new DateTimeOffset(mitte).ToOffset(TimeSpan.FromHours(2)) }, z, y);
+    }
+
+    [Fact]
     public async Task Doppelte_Bezeichnung_liefert_409()
     {
         var eingabe = new StammEingabe(Name("Ort"));
@@ -253,6 +360,33 @@ public class ServiceTests(ServiceFixture fixture) : IClassFixture<ServiceFixture
     }
 
     [Fact]
+    public async Task Stueckliste_mit_Kategorie_und_Variante_ausbuchen()
+    {
+        var kategorie = await NeuAsync("/api/stuecklistenkategorien", new StammEingabe(Name("K")));
+        var (teil, ort) = (await TeilAsync(), await LagerortAsync());
+        await ZugangAsync(teil, ort, 5);
+        var name = Name("SL");
+        var liste = await NeuAsync("/api/stuecklisten", new StuecklisteEingabe(name, KategorieId: kategorie));
+        await NeuAsync($"/api/stuecklisten/{liste}/positionen", new PositionEingabe(teil, 1, "C1"));
+        await NeuAsync($"/api/stuecklisten/{liste}/positionen", new PositionEingabe(teil, 2, "C2", "V 1"));
+        async Task<JsonNode> Liste() => (await HolenAsync("/api/stuecklisten")).AsArray().Single(x => (int)x!["id"]! == liste)!;
+        Assert.Equal(kategorie, (int)(await Liste())["kategorieId"]!);
+        Assert.NotNull((await Liste())["geaendertAm"]);
+
+        var bedarf = Assert.Single((await HolenAsync($"/api/stuecklisten/{liste}/verfuegbarkeit?variante=V%201")).AsArray())!;
+        Assert.Equal((3m, 3m), ((decimal)bedarf["benoetigt"]!, (decimal)bedarf["lagerorte"]![0]!["vorschlag"]!));
+        async Task<HttpStatusCode> Ausbuchen(decimal menge) => (await _http.PostAsJsonAsync($"/api/stuecklisten/{liste}/ausbuchung",
+            new AusbuchungEingabe(1, "V 1", [new(teil, ort, menge)], "test"))).StatusCode;
+        Assert.Equal(HttpStatusCode.Conflict, await Ausbuchen(2));
+        Assert.Equal(HttpStatusCode.NoContent, await Ausbuchen(3));
+        Assert.Equal(HttpStatusCode.Conflict, await Ausbuchen(3));
+        Assert.Equal(2m, (decimal)(await HolenAsync($"/api/teile/{teil}"))["teil"]!["bestand"]!);
+
+        await _http.PutAsJsonAsync($"/api/stuecklisten/{liste}", new StuecklisteEingabe(name));
+        Assert.Null((await Liste())["kategorieId"]);
+    }
+
+    [Fact]
     public async Task Teil_zeigt_aktive_Stuecklisten_mit_Position()
     {
         var teil = await TeilAsync();
@@ -284,6 +418,30 @@ public class ServiceTests(ServiceFixture fixture) : IClassFixture<ServiceFixture
         async Task<int[]> Ids(string zusatz) => [.. (await HolenAsync($"/api/lagerorte?suche={praefix}{zusatz}")).AsArray().Select(l => (int)l!["id"]!)];
         Assert.Equal([ohne, geleert], await Ids("&nurLeere=true"));
         Assert.Equal([ohne, geleert, belegt], await Ids(""));
+    }
+
+    [Fact]
+    public async Task Lagerort_zeigt_nur_Teile_mit_Bestand_an_diesem_Ort()
+    {
+        var praefix = Name("Belegt");
+        Task<int> Ort(string name) => NeuAsync("/api/lagerorte", new StammEingabe($"{praefix}-{name}"));
+        var (leer, einfach, mehrfach) = (await Ort("1"), await Ort("2"), await Ort("3"));
+        var (a, b) = (await TeilAsync(), await TeilAsync());
+        await ZugangAsync(a, einfach, 4);
+        await ZugangAsync(a, einfach, 3);
+        await ZugangAsync(b, einfach, 2);
+        await NeuAsync("/api/buchungen", new BuchungEingabe(b, einfach, Buchungsart.Abgang, 2, "test"));
+        await ZugangAsync(a, mehrfach, 1);
+        await ZugangAsync(b, mehrfach, 5);
+
+        Assert.Equal([0, 1, 2], (await HolenAsync($"/api/lagerorte?suche={praefix}")).AsArray().Select(l => (int)l!["teile"]!));
+
+        async Task<(int, decimal)[]> Teile(int ort) =>
+            [.. (await HolenAsync($"/api/lagerorte/{ort}/teile")).AsArray().Select(t => ((int)t!["teilId"]!, (decimal)t["menge"]!)).Order()];
+        Assert.Empty(await Teile(leer));
+        Assert.Equal([(a, 7m)], await Teile(einfach));
+        Assert.Equal([(a, 1m), (b, 5m)], await Teile(mehrfach));
+        Assert.Equal(HttpStatusCode.NotFound, (await _http.GetAsync("/api/lagerorte/999999/teile")).StatusCode);
     }
 
     [Fact]

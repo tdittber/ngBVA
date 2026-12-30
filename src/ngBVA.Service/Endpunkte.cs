@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using ngBVA.Daten;
 using ngBVA.Daten.Dienste;
@@ -18,6 +19,7 @@ public static class Endpunkte
         Lagerorte(api.MapGroup("/lagerorte").WithTags("Lagerorte"));
         Buchungen(api.MapGroup("/buchungen").WithTags("Buchungen"));
         Stuecklisten(api.MapGroup("/stuecklisten").WithTags("Stücklisten"));
+        StuecklisteKategorien(api.MapGroup("/stuecklistenkategorien").WithTags("Stücklisten-Kategorien"));
         Lieferanten(api.MapGroup("/lieferanten").WithTags("Lieferanten"));
         Dokumente(api.MapGroup("/dokumente").WithTags("Dokumente"));
     }
@@ -95,14 +97,15 @@ public static class Endpunkte
         });
 
         g.MapGet("/{id:int}/merkmale", async (int id, MerkmalDienst dienst, CancellationToken ct, bool nurEigene = false) =>
-            (await dienst.MerkmaleDerFamilieAsync(id, ct, nurEigene)).Select(MerkmalDto)).WithSummary("Merkmale einschließlich der geerbten");
-        g.MapPut("/{id:int}/merkmale/{merkmalId:int}", async (int id, int merkmalId, BvaDbContext db, CancellationToken ct) =>
+            (await dienst.MerkmaleDerFamilieAsync(id, ct, nurEigene)).Select(MerkmalDto)).WithSummary("Eigene Merkmale in ihrer Reihenfolge, danach die geerbten");
+        g.MapPut("/{id:int}/merkmale", async (int id, int[] merkmalIds, MerkmalDienst dienst, CancellationToken ct) =>
         {
-            if (await db.FamilieMerkmale.FindAsync([id, merkmalId], ct) is null)
-            {
-                db.Add(new TeiFamilieMerkmal { FamilieId = id, MerkmalId = merkmalId });
-                await db.SaveChangesAsync(ct);
-            }
+            await dienst.ZuordnungenSetzenAsync(id, merkmalIds, ct);
+            return Results.NoContent();
+        }).WithSummary("Ersetzt die eigenen Merkmale, die Reihenfolge der Ids wird übernommen");
+        g.MapPut("/{id:int}/merkmale/{merkmalId:int}", async (int id, int merkmalId, MerkmalDienst dienst, CancellationToken ct) =>
+        {
+            await dienst.ZuordnenAsync(id, merkmalId, ct);
             return Results.NoContent();
         });
         g.MapDelete("/{id:int}/merkmale/{merkmalId:int}", (int id, int merkmalId, BvaDbContext db, CancellationToken ct) =>
@@ -196,11 +199,16 @@ public static class Endpunkte
         g.MapGet("", (BvaDbContext db, CancellationToken ct, string? suche = null, bool auchInaktive = false, bool nurLeere = false) =>
         {
             var muster = TeileDienst.Suchmuster(suche ?? "");
-            // Leer heißt: keine Buchung oder über alle Teile ein Bestand von 0.
+            // Leer heißt: kein Teil hat hier Bestand.
             return db.Lagerorte.Where(l => (auchInaktive || l.AktivKz) && EF.Functions.ILike(l.Bezeichnung, muster, "\\"))
-                .Where(l => !nurLeere || db.Buchungen.Where(b => b.LagerortId == l.Id).Sum(b => b.Buchungsart == Buchungsart.Zugang ? b.Menge : -b.Menge) == 0)
-                .OrderBy(l => l.Bezeichnung).Select(l => new StammDto(l.Id, l.Bezeichnung, l.AktivKz)).ToListAsync(ct);
+                .Select(l => new { Ort = l, Teile = db.Buchungen.Where(b => b.LagerortId == l.Id).GroupBy(b => b.TeilId)
+                    .Count(g => g.Sum(b => b.Buchungsart == Buchungsart.Zugang ? b.Menge : -b.Menge) != 0) })
+                .Where(x => !nurLeere || x.Teile == 0)
+                .OrderBy(x => x.Ort.Bezeichnung).Select(x => new LagerortDto(x.Ort.Id, x.Ort.Bezeichnung, x.Ort.AktivKz, x.Teile,
+                    x.Ort.LetzteBuchungAm, x.Ort.LetztesTeil!.Bezeichnung)).ToListAsync(ct);
         });
+        g.MapGet("/{id:int}/teile", async (int id, TeileDienst dienst, CancellationToken ct) => OderNichtGefunden(await dienst.AmLagerortAsync(id, ct)))
+            .WithSummary("Teile mit Bestand an diesem Lagerort");
         g.MapPost("", (StammEingabe e, BvaDbContext db, CancellationToken ct) => AnlegenAsync(db,
             new TeiLagerort { Bezeichnung = Bezeichnung(e.Bezeichnung), AktivKz = e.AktivKz ?? true }, ct));
         g.MapPut("/{id:int}", (int id, StammEingabe e, BvaDbContext db, CancellationToken ct) =>
@@ -212,9 +220,9 @@ public static class Endpunkte
         g.MapGet("", (BvaDbContext db, CancellationToken ct, int? teilId = null, int? lagerortId = null, int anzahl = 100) => db.Buchungen
             .Where(b => (teilId == null || b.TeilId == teilId) && (lagerortId == null || b.LagerortId == lagerortId))
             .OrderByDescending(b => b.Zeitpunkt).ThenByDescending(b => b.Id).Take(Math.Clamp(anzahl, 1, 1000))
-            .Select(b => new BuchungDto(b.Id, b.TeilId, b.Teil.Bezeichnung, b.LagerortId, b.Lagerort.Bezeichnung,
-                b.Buchungsart, b.Menge, b.Zeitpunkt, b.Benutzer, b.Bemerkung))
-            .ToListAsync(ct)).WithSummary("Neueste Buchungen zuerst");
+            .Select(BuchungDienst.AlsDto).ToListAsync(ct)).WithSummary("Neueste Buchungen zuerst");
+        g.MapPost("/suche", (BuchungSuche suche, BuchungDienst dienst, CancellationToken ct) => dienst.SuchenAsync(suche, ct))
+            .WithSummary("Buchungs-Historie seitenweise mit Filter und Sortierung");
         g.MapPost("", async (BuchungEingabe e, BuchungDienst dienst, CancellationToken ct) => Results.Created((string?)null,
             new NeueId(await dienst.BuchenAsync(e.TeilId, e.LagerortId, e.Buchungsart, e.Menge, e.Benutzer, e.Bemerkung, ct))));
         g.MapPost("/umbuchung", async (UmbuchungEingabe e, BuchungDienst dienst, CancellationToken ct) =>
@@ -228,39 +236,39 @@ public static class Endpunkte
     {
         g.MapGet("", (BvaDbContext db, CancellationToken ct, bool auchInaktive = false) => db.Stuecklisten
             .Where(s => auchInaktive || s.AktivKz).OrderBy(s => s.Bezeichnung)
-            .Select(s => new StuecklisteDto(s.Id, s.Bezeichnung, s.Beschreibung, s.AktivKz)).ToListAsync(ct));
+            .Select(StuecklisteDto).ToListAsync(ct));
         g.MapPost("", (StuecklisteEingabe e, BvaDbContext db, CancellationToken ct) => AnlegenAsync(db,
-            new TeiStueckliste { Bezeichnung = Bezeichnung(e.Bezeichnung), Beschreibung = e.Beschreibung, AktivKz = e.AktivKz ?? true }, ct));
+            new TeiStueckliste { Bezeichnung = Bezeichnung(e.Bezeichnung), Beschreibung = e.Beschreibung, KategorieId = e.KategorieId, AktivKz = e.AktivKz ?? true }, ct));
         g.MapPut("/{id:int}", (int id, StuecklisteEingabe e, BvaDbContext db, CancellationToken ct) => AendernAsync<TeiStueckliste>(db, id, e.AktivKz,
-            s => (s.Bezeichnung, s.Beschreibung) = (Bezeichnung(e.Bezeichnung), e.Beschreibung), ct));
+            s => (s.Bezeichnung, s.Beschreibung, s.KategorieId) = (Bezeichnung(e.Bezeichnung), e.Beschreibung, e.KategorieId), ct));
 
         g.MapGet("/{id:int}/positionen", (int id, BvaDbContext db, CancellationToken ct) => db.StuecklistePositionen
             .Where(p => p.StuecklisteId == id).OrderBy(p => p.Position)
-            .Select(p => new PositionDto(p.Id, p.TeilId, p.Teil.Bezeichnung, p.Menge, p.Position)).ToListAsync(ct));
-        g.MapPost("/{id:int}/positionen", async (int id, PositionEingabe e, BvaDbContext db, CancellationToken ct) =>
-        {
-            if (e.Menge <= 0)
-                throw new RegelverletzungException("Die Menge muss größer als 0 sein.");
-            var pos = new TeiStuecklistePos { StuecklisteId = id, TeilId = e.TeilId, Menge = e.Menge, Position = e.Position };
-            db.Add(pos);
-            await db.SaveChangesAsync(ct);
-            return Results.Created((string?)null, new NeueId(pos.Id));
-        });
-        g.MapPut("/{id:int}/positionen/{posId:int}", async (int id, int posId, PositionEingabe e, BvaDbContext db, CancellationToken ct) =>
-        {
-            if (e.Menge <= 0)
-                throw new RegelverletzungException("Die Menge muss größer als 0 sein.");
-            var pos = await db.StuecklistePositionen.SingleOrDefaultAsync(p => p.StuecklisteId == id && p.Id == posId, ct);
-            if (pos is null)
-                return Results.NotFound();
-            (pos.TeilId, pos.Menge, pos.Position) = (e.TeilId, e.Menge, e.Position);
-            await db.SaveChangesAsync(ct);
-            return Results.NoContent();
-        });
+            .Select(p => new PositionDto(p.Id, p.TeilId, p.Teil.Bezeichnung, p.Menge, p.Position, p.Variante, p.Teil.Beschreibung)).ToListAsync(ct));
+        g.MapPost("/{id:int}/positionen", async (int id, PositionEingabe e, StuecklisteDienst dienst, CancellationToken ct) =>
+            Results.Created((string?)null, new NeueId((await dienst.PositionSpeichernAsync(id, null, e, ct))!.Value)));
+        g.MapPut("/{id:int}/positionen/{posId:int}", async (int id, int posId, PositionEingabe e, StuecklisteDienst dienst, CancellationToken ct) =>
+            await dienst.PositionSpeichernAsync(id, posId, e, ct) is null ? Results.NotFound() : Results.NoContent());
         g.MapDelete("/{id:int}/positionen/{posId:int}", (int id, int posId, BvaDbContext db, CancellationToken ct) =>
             LoeschenAsync(db.StuecklistePositionen.Where(p => p.StuecklisteId == id && p.Id == posId), ct));
-        g.MapGet("/{id:int}/verfuegbarkeit", async (int id, TeileDienst dienst, CancellationToken ct, int anzahl = 1) =>
-            OderNichtGefunden(await dienst.VerfuegbarkeitAsync(id, anzahl, ct)));
+        g.MapGet("/{id:int}/verfuegbarkeit", async (int id, StuecklisteDienst dienst, CancellationToken ct, int anzahl = 1, string? variante = null) =>
+            OderNichtGefunden(await dienst.VerfuegbarkeitAsync(id, anzahl, variante, ct))).WithSummary("Bedarf ohne Variante, auf Wunsch zusätzlich mit den Teilen einer Variante");
+        g.MapPost("/{id:int}/ausbuchung", async (int id, AusbuchungEingabe e, StuecklisteDienst dienst, CancellationToken ct) =>
+        {
+            await dienst.AusbuchenAsync(id, e, ct);
+            return Results.NoContent();
+        }).WithSummary("Bucht den ganzen Bedarf ab oder nichts");
+    }
+
+    private static void StuecklisteKategorien(RouteGroupBuilder g)
+    {
+        g.MapGet("", (BvaDbContext db, CancellationToken ct, bool auchInaktive = false) => db.StuecklisteKategorien
+            .Where(k => auchInaktive || k.AktivKz).OrderBy(k => k.Bezeichnung)
+            .Select(k => new StammDto(k.Id, k.Bezeichnung, k.AktivKz)).ToListAsync(ct));
+        g.MapPost("", (StammEingabe e, BvaDbContext db, CancellationToken ct) => AnlegenAsync(db,
+            new TeiStuecklisteKategorie { Bezeichnung = Bezeichnung(e.Bezeichnung), AktivKz = e.AktivKz ?? true }, ct));
+        g.MapPut("/{id:int}", (int id, StammEingabe e, BvaDbContext db, CancellationToken ct) =>
+            AendernAsync<TeiStuecklisteKategorie>(db, id, e.AktivKz, k => k.Bezeichnung = Bezeichnung(e.Bezeichnung), ct));
     }
 
     private static void Lieferanten(RouteGroupBuilder g)
@@ -275,6 +283,9 @@ public static class Endpunkte
     }
 
     private static string Bezeichnung(string? wert) => Pflichtfeld.Pruefen(wert, "Bezeichnung");
+
+    public static readonly Expression<Func<TeiStueckliste, StuecklisteDto>> StuecklisteDto = s =>
+        new StuecklisteDto(s.Id, s.Bezeichnung, s.Beschreibung, s.AktivKz, s.KategorieId, s.Kategorie!.Bezeichnung, s.GeaendertAm);
 
     private static MerkmalDto MerkmalDto(TeiMerkmal m) => new(m.Id, m.Bezeichnung, m.Typ, m.EinheitKatalogId, m.KatalogId, m.AktivKz, m.StandardEinheitId);
 

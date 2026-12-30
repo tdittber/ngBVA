@@ -1,0 +1,83 @@
+@* Eingabefeld mit Trefferliste zum Auswählen eines aktiven Teils. *@
+@inject ServiceClient Client
+@inject IJSRuntime Js
+
+<label class="es-field"><span class="es-label">Teil suchen</span><input class="es-input" type="search" name="teil-suche" autocomplete="off" value="@_suche" @oninput="SuchenAsync" /></label>
+@if (_treffer.Count > 0 || _hinweis is not null)
+{
+    <div class="app-treffer" @ref="_liste">
+        @foreach (var teil in _treffer)
+        {
+            <button type="button" class="es-button es-button-compact" data-aktion="teil-waehlen" @onclick="() => WaehlenAsync(teil)">@teil.Bezeichnung <span class="es-hint">@teil.Beschreibung</span></button>
+        }
+        @if (_hinweis is not null)
+        {
+            <div class="es-hint">@_hinweis</div>
+        }
+    </div>
+}
+
+@code {
+    public record Auswahl(int Id, string Bezeichnung);
+
+    private ElementReference _liste;
+    private Auswahl? _zuletzt;
+    private string _suche = "";
+    private int _suchNummer;
+    private List<TeilZeile> _treffer = [];
+    private string? _hinweis;
+    private bool _zeigen;
+
+    [Parameter] public Auswahl? Teil { get; set; }
+    [Parameter] public EventCallback<Auswahl?> TeilChanged { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (Teil == _zuletzt)
+            return;
+        _suchNummer++;
+        (_zuletzt, _suche, _treffer, _hinweis) = (Teil, Teil?.Bezeichnung ?? "", [], null);
+    }
+
+    private async Task SuchenAsync(ChangeEventArgs e)
+    {
+        _suche = e.Value?.ToString() ?? "";
+        (_treffer, _hinweis) = ([], null);
+        var nummer = ++_suchNummer;
+        if (_zuletzt is not null)
+        {
+            _zuletzt = null;
+            await TeilChanged.InvokeAsync(null);
+        }
+        if (string.IsNullOrWhiteSpace(_suche))
+            return;
+
+        // Kurz warten und veraltete Antworten verwerfen, damit nicht jeder Tastendruck eine Suche auslöst.
+        await Task.Delay(250);
+        if (nummer != _suchNummer)
+            return;
+        try
+        {
+            var seite = await Client.TeileSuchenAsync(new(_suche, SeitenGroesse: 20));
+            if (nummer != _suchNummer)
+                return;
+            (_treffer, _hinweis) = (seite.Zeilen, seite.Zeilen.Count == 0 ? "Kein aktives Teil gefunden." : null);
+        }
+        catch (ServiceFehler fehler)
+        {
+            _hinweis = fehler.Message;
+        }
+        _zeigen = true;
+    }
+
+    // Die Treffer können unterhalb des sichtbaren Bereichs liegen.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_zeigen)
+            return;
+        _zeigen = false;
+        await Js.InvokeVoidAsync("esInSicht", _liste);
+    }
+
+    private Task WaehlenAsync(TeilZeile teil) => TeilChanged.InvokeAsync(new(teil.Id, teil.Bezeichnung));
+}

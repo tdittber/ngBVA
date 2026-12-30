@@ -1,0 +1,52 @@
+@* Knopf für die Kopfzeile einer Tabelle, blendet Spalten ein und aus. Der Browser merkt sich die ausgeblendeten, damit neue Spalten zunächst sichtbar sind. *@
+@typeparam T
+@inject IJSRuntime Js
+
+<button type="button" class="app-spaltenknopf" popovertarget="@Schluessel" title="Spalten ein-/ausblenden" aria-label="Spalten ein-/ausblenden">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9.3 5v14M14.7 5v14" /></svg>
+</button>
+<div class="app-spaltenwahl" id="@Schluessel" popover="auto" role="group" aria-label="Sichtbare Spalten">
+    @foreach (var spalte in Tabelle.Ausblendbare)
+    {
+        <label class="es-check"><input type="checkbox" name="spalte-@spalte.Name" checked="@Tabelle.IstSichtbar(spalte)" @onchange="e => UmschaltenAsync(spalte, e.Value is true)" /> @spalte.Titel</label>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Tabelle<T> Tabelle { get; set; } = null!;
+    /// <summary>Name, unter dem der Browser die Auswahl speichert.</summary>
+    [Parameter, EditorRequired] public string Speicher { get; set; } = "";
+    [Parameter, EditorRequired] public EventCallback Geaendert { get; set; }
+
+    private string Schluessel => $"spalten-{Speicher}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (await Js.InvokeAsync<string?>("localStorage.getItem", Schluessel) is { Length: > 0 } namen)
+            {
+                Tabelle.Ausblenden(namen.Split(','));
+                await Geaendert.InvokeAsync();
+            }
+        }
+        catch (JSException)
+        {
+            // Der Browser erlaubt kein Speichern, dann gilt die Auswahl nur für diese Anzeige.
+        }
+    }
+
+    private async Task UmschaltenAsync(Spalte<T> spalte, bool sichtbar)
+    {
+        Tabelle.Anzeigen(spalte, sichtbar);
+        await Geaendert.InvokeAsync();
+        try
+        {
+            await Js.InvokeVoidAsync("localStorage.setItem", Schluessel, string.Join(',', Tabelle.Ausgeblendete));
+        }
+        catch (JSException)
+        {
+            // Wie beim Laden.
+        }
+    }
+}

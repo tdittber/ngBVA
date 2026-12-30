@@ -9,7 +9,7 @@ using ngBVA.Daten.Entitaeten;
 namespace ngBVA.Service;
 
 [McpServerToolType]
-public class TeileWerkzeuge(BvaDbContext db, TeileDienst teile, MerkmalDienst merkmale, BuchungDienst buchungen)
+public class TeileWerkzeuge(BvaDbContext db, TeileDienst teile, MerkmalDienst merkmale, BuchungDienst buchungen, StuecklisteDienst stuecklisten)
 {
     [McpServerTool(Name = "teile_suchen", ReadOnly = true)]
     [Description("Sucht aktive Teile nach Text, Teile-Familie (einschließlich untergeordneter) und Merkmalen. Liefert Bestand und Mangel.")]
@@ -34,7 +34,7 @@ public class TeileWerkzeuge(BvaDbContext db, TeileDienst teile, MerkmalDienst me
     public record MerkmalMitWerten(int Id, string Bezeichnung, MerkmalTyp Typ, List<EinheitDto> Einheiten, int? StandardEinheitId, List<KatalogwertDto> Katalogwerte);
 
     [McpServerTool(Name = "merkmale_der_familie", ReadOnly = true)]
-    [Description("Merkmale einer Teile-Familie einschließlich der geerbten, bei attributiven Merkmalen mit den Katalogwerten, bei variablen mit den möglichen Einheiten.")]
+    [Description("Merkmale einer Teile-Familie einschließlich der geerbten, die wichtigsten zuerst, bei attributiven Merkmalen mit den Katalogwerten, bei variablen mit den möglichen Einheiten.")]
     public async Task<List<MerkmalMitWerten>> MerkmaleDerFamilie(int familieId, CancellationToken ct)
     {
         var ergebnis = new List<MerkmalMitWerten>();
@@ -60,12 +60,13 @@ public class TeileWerkzeuge(BvaDbContext db, TeileDienst teile, MerkmalDienst me
     [McpServerTool(Name = "stuecklisten_auflisten", ReadOnly = true)]
     [Description("Alle aktiven Stücklisten.")]
     public Task<List<StuecklisteDto>> StuecklistenAuflisten(CancellationToken ct) =>
-        db.Stuecklisten.Aktive().OrderBy(s => s.Bezeichnung).Select(s => new StuecklisteDto(s.Id, s.Bezeichnung, s.Beschreibung, s.AktivKz)).ToListAsync(ct);
+        db.Stuecklisten.Aktive().OrderBy(s => s.Bezeichnung).Select(Endpunkte.StuecklisteDto).ToListAsync(ct);
 
     [McpServerTool(Name = "stueckliste_verfuegbarkeit", ReadOnly = true)]
-    [Description("Prüft, ob der Bestand für eine Anzahl Reparaturen nach dieser Stückliste reicht.")]
-    public Task<List<Verfuegbarkeit>> StuecklisteVerfuegbarkeit(int stuecklisteId, CancellationToken ct, int anzahl = 1) =>
-        AusfuehrenAsync(async () => await teile.VerfuegbarkeitAsync(stuecklisteId, anzahl, ct)
+    [Description("Prüft, ob der Bestand für eine Anzahl Reparaturen nach dieser Stückliste reicht. Ohne Variante zählen nur die immer benötigten Teile.")]
+    public Task<List<Verfuegbarkeit>> StuecklisteVerfuegbarkeit(int stuecklisteId, CancellationToken ct, int anzahl = 1,
+        [Description("Zusätzlich die Teile dieser Variante, z.B. eines Fehlerbilds")] string? variante = null) =>
+        AusfuehrenAsync(async () => await stuecklisten.VerfuegbarkeitAsync(stuecklisteId, anzahl, variante, ct)
             ?? throw new McpException($"Stückliste {stuecklisteId} ist nicht vorhanden."));
 
     [McpServerTool(Name = "buchen", Destructive = false, Idempotent = false)]

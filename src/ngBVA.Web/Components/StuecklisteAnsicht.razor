@@ -1,0 +1,231 @@
+@* Kopfdaten und Positionen einer Stückliste. Ohne Satz wird eine neue angelegt, Positionen gibt es danach. Mit @key je Stückliste verwenden. *@
+@inject ServiceClient Client
+
+<section class="app-detail app-stueckliste" aria-label="@Titel">
+    <div class="app-detail-kopf">
+        <h2 class="es-section-title">@Titel</h2>
+        @if (Satz is not null)
+        {
+            <div class="app-kartenaktionen app-rechts">
+                <button type="button" class="es-button es-button-compact" data-aktion="pruefen" disabled="@(_positionen is not { Count: > 0 })" @onclick="() => Oeffnen(Fenster.Pruefen)">Prüfen</button>
+                <button type="button" class="es-button es-button-compact" data-aktion="ausbuchen" disabled="@(_positionen is not { Count: > 0 } || !Satz.AktivKz)" @onclick="() => Oeffnen(Fenster.Ausbuchen)">Ausbuchen</button>
+            </div>
+        }
+    </div>
+    @if (_fehler is not null)
+    {
+        <div class="es-error-bar" role="alert">@_fehler</div>
+    }
+    else if (_meldung is not null)
+    {
+        <div class="es-success-bar" role="status">@_meldung</div>
+    }
+    <form class="app-eingabezeile" data-bereich="kopf" @onsubmit="() => AusfuehrenAsync(KopfSpeichernAsync)" @onsubmit:preventDefault>
+        <label class="es-field"><span class="es-label">Bezeichnung</span><input class="es-input" name="bezeichnung" required @ref="_bezeichnungFeld" @bind="_bezeichnung" /></label>
+        <label class="es-field"><span class="es-label">Beschreibung</span><input class="es-input" name="beschreibung" @bind="_beschreibung" /></label>
+        <label class="es-field">
+            <span class="es-label">Kategorie</span>
+            <select class="es-input" name="kategorie" @bind="_kategorieId">
+                <option value="">Keine</option>
+                @foreach (var kategorie in Kategorien.Where(k => k.AktivKz || k.Id == Satz?.KategorieId))
+                {
+                    <option value="@kategorie.Id">@kategorie.Bezeichnung</option>
+                }
+            </select>
+        </label>
+        <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
+        <button type="submit" class="es-button" data-aktion="speichern" disabled="@_laeuft">@(Satz is null ? "Anlegen" : "Speichern")</button>
+    </form>
+    @if (Satz is null)
+    {
+        <div class="es-hint">Teile lassen sich zuordnen, sobald die Stückliste angelegt ist.</div>
+    }
+    else if (_positionen is not null)
+    {
+        <div class="app-abschnitt app-waehlbar" data-bereich="positionen">
+            @if (_positionen.Count == 0)
+            {
+                <div class="es-hint">Noch keine Teile zugeordnet.</div>
+            }
+            else
+            {
+                <table class="es-table">
+                    <thead><tr><TabellenKopf Tabelle="_tabelle" Geaendert="StateHasChanged" /></tr></thead>
+                    <tbody>
+                        @foreach (var pos in _tabelle.Ordnen(_positionen))
+                        {
+                            <tr @key="pos.Id" class="@(pos.Id == _posId ? "app-gewaehlt" : null)" tabindex="0" aria-current="@(pos.Id == _posId ? "true" : null)"
+                                @onclick="() => Umschalten(pos)" @onkeydown="e => Taste(e, pos)"><TabellenZellen Tabelle="_tabelle" Satz="pos" /></tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            <form class="app-eingabezeile" @onsubmit="() => AusfuehrenAsync(PositionSpeichernAsync)" @onsubmit:preventDefault>
+                <TeilSuche @key="_eingabeNummer" @bind-Teil="_teil" />
+                <label class="es-field app-schmal"><span class="es-label">Menge</span><input class="es-input" type="number" name="menge" min="0" step="any" required @bind="_menge" /></label>
+                <label class="es-field app-schmal"><span class="es-label">Position</span><input class="es-input" name="position" placeholder="z.B. C1" @bind="_position" /></label>
+                <label class="es-field">
+                    <span class="es-label">Variante</span>
+                    <input class="es-input" name="variante" list="varianten" autocomplete="off" placeholder="leer = immer benötigt" @bind="_variante" />
+                    <datalist id="varianten">
+                        @foreach (var variante in Varianten)
+                        {
+                            <option value="@variante"></option>
+                        }
+                    </datalist>
+                </label>
+                <button type="submit" class="es-button" data-aktion="position-speichern" disabled="@_laeuft">@(_posId is null ? "Hinzufügen" : "Übernehmen")</button>
+                @if (_posId is not null)
+                {
+                    <button type="button" class="es-button" data-aktion="position-entfernen" @onclick="() => Oeffnen(Fenster.Entfernen)">Entfernen</button>
+                    <button type="button" class="es-button" data-aktion="position-abbrechen" @onclick="Leeren">Abbrechen</button>
+                }
+            </form>
+        </div>
+    }
+</section>
+@if (_fenster == Fenster.Entfernen && Gewaehlt is { } gewaehlt)
+{
+    <PflegeDialog Titel="Teil entfernen" SpeichernText="Entfernen" Speichern="PositionEntfernenAsync" Geschlossen="GeschlossenAsync">
+        <div>Soll @gewaehlt.Teil@(gewaehlt.Position is { } position ? $" (Position {position})" : null) aus der Stückliste entfernt werden?</div>
+    </PflegeDialog>
+}
+else if (_fenster is Fenster.Pruefen or Fenster.Ausbuchen)
+{
+    <BedarfDialog Stueckliste="Satz!" Varianten="Varianten" Ausbuchen="_fenster == Fenster.Ausbuchen" Ausgebucht="@(text => _meldung = text)" Geschlossen="GeschlossenAsync" />
+}
+
+@code {
+    private enum Fenster { Entfernen, Pruefen, Ausbuchen }
+
+    private readonly Tabelle<PositionDto> _tabelle = new(new("Position", x => x.Position), new("Teil", x => x.Teil), new("Beschreibung", x => x.Beschreibung),
+        new("Menge", x => x.Menge) { Zahl = true }, new("Variante", x => x.Variante));
+
+    private ElementReference _bezeichnungFeld;
+    private string _bezeichnung = "";
+    private string? _beschreibung;
+    private int? _kategorieId;
+    private bool _aktiv = true;
+
+    private List<PositionDto>? _positionen;
+    private int? _posId;
+    private int _eingabeNummer;
+    private TeilSuche.Auswahl? _teil;
+    private decimal? _menge = 1;
+    private string? _position;
+    private string? _variante;
+
+    private Fenster? _fenster;
+    private string? _fehler;
+    private string? _meldung;
+    private bool _laeuft;
+
+    [Parameter] public StuecklisteDto? Satz { get; set; }
+    [Parameter, EditorRequired] public List<StammDto> Kategorien { get; set; } = [];
+    /// <summary>Stückliste oder Positionen wurden gespeichert. Liefert die Id der Stückliste.</summary>
+    [Parameter] public EventCallback<int> Geaendert { get; set; }
+
+    private string Titel => Satz is null ? "Neue Stückliste" : $"{Satz.Id} · {Satz.Bezeichnung}";
+    private PositionDto? Gewaehlt => _positionen?.Find(p => p.Id == _posId);
+    private List<string> Varianten => [.. (_positionen ?? []).Select(p => p.Variante).OfType<string>().Distinct().Order(StringComparer.CurrentCultureIgnoreCase)];
+
+    // Nur einmal: Beim Neuladen der Liste sollen noch nicht gespeicherte Eingaben stehen bleiben.
+    protected override async Task OnInitializedAsync()
+    {
+        if (Satz is null)
+            return;
+        (_bezeichnung, _beschreibung, _kategorieId, _aktiv) = (Satz.Bezeichnung, Satz.Beschreibung, Satz.KategorieId, Satz.AktivKz);
+        await AusfuehrenAsync(PositionenLadenAsync);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && Satz is null)
+            await _bezeichnungFeld.FocusAsync();
+    }
+
+    private async Task AusfuehrenAsync(Func<Task> aktion)
+    {
+        if (_laeuft)
+            return;
+        (_laeuft, _fehler, _meldung) = (true, null, null);
+        try
+        {
+            await aktion();
+        }
+        catch (ServiceFehler e)
+        {
+            _fehler = e.Message;
+        }
+        finally
+        {
+            _laeuft = false;
+        }
+    }
+
+    private async Task PositionenLadenAsync() => _positionen = await Client.HolenAsync<List<PositionDto>>($"api/stuecklisten/{Satz!.Id}/positionen");
+
+    private async Task KopfSpeichernAsync()
+    {
+        var id = await Client.SpeichernAsync("api/stuecklisten", Satz?.Id, new StuecklisteEingabe(_bezeichnung, _beschreibung, _aktiv, _kategorieId));
+        if (Satz is not null)
+            _meldung = "Gespeichert.";
+        await Geaendert.InvokeAsync(id);
+    }
+
+    private async Task PositionSpeichernAsync()
+    {
+        if (_teil is null)
+            throw new ServiceFehler("Bitte ein Teil suchen und aus der Trefferliste wählen.");
+        if (_menge is not { } menge)
+            throw new ServiceFehler("Bitte eine Menge eingeben.");
+        await Client.SpeichernAsync($"api/stuecklisten/{Satz!.Id}/positionen", _posId, new PositionEingabe(_teil.Id, menge, _position, _variante));
+        Leeren();
+        await PositionenLadenAsync();
+        await Geaendert.InvokeAsync(Satz.Id);
+    }
+
+    private Task PositionEntfernenAsync() => Client.LoeschenAsync($"api/stuecklisten/{Satz!.Id}/positionen/{_posId}");
+
+    private void Umschalten(PositionDto pos)
+    {
+        if (pos.Id == _posId)
+        {
+            Leeren();
+            return;
+        }
+        // Die Division entfernt Nullen am Ende, sonst stünde 2,000 im Feld.
+        (_posId, _teil, _menge, _position, _variante) = (pos.Id, new(pos.TeilId, pos.Teil), pos.Menge / 1.0000000000000000000000000000m, pos.Position, pos.Variante);
+    }
+
+    private void Taste(KeyboardEventArgs e, PositionDto pos)
+    {
+        if (e.Key == "Enter")
+            Umschalten(pos);
+    }
+
+    private void Leeren()
+    {
+        (_posId, _teil, _menge, _position, _variante) = (null, null, 1, null, null);
+        // Neue Teilesuche, damit auch ein Suchtext ohne gewähltes Teil verschwindet.
+        _eingabeNummer++;
+    }
+
+    private void Oeffnen(Fenster fenster) => (_fenster, _fehler, _meldung) = (fenster, null, null);
+
+    private async Task GeschlossenAsync()
+    {
+        var entfernt = _fenster == Fenster.Entfernen;
+        _fenster = null;
+        if (!entfernt)
+            return;
+        await AusfuehrenAsync(async () =>
+        {
+            await PositionenLadenAsync();
+            if (Gewaehlt is not null)
+                return;
+            Leeren();
+            await Geaendert.InvokeAsync(Satz!.Id);
+        });
+    }
+}
