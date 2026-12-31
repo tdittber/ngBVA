@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <!-- Vorlagen für druckbare Dokumente. Erzeugt HTML, das Gotenberg in PDF umwandelt. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\ngBVA.Vertraege\ngBVA.Vertraege.csproj" />
+    <Using Include="ngBVA.Vertraege" />
+    <EmbeddedResource Include="druck.css" LogicalName="druck.css" />
+  </ItemGroup>
+
+</Project>

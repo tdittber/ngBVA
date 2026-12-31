@@ -25,7 +25,7 @@ app.MapGet("/dokumente/{id:int}", async (int id, ServiceClient client, HttpRespo
 {
     try
     {
-        var (inhalt, typ, dateiname) = await client.DokumentAsync(id);
+        var (inhalt, typ, dateiname) = await client.DateiAsync($"api/dokumente/{id}");
         var anzeige = new ContentDispositionHeaderValue("inline");
         anzeige.SetHttpFileName(dateiname);
         antwort.Headers.ContentDisposition = anzeige.ToString();
@@ -39,5 +39,28 @@ app.MapGet("/dokumente/{id:int}", async (int id, ServiceClient client, HttpRespo
         return Results.NotFound();
     }
 });
+app.MapGet("/druck/stuecklisten/{id:int}", (int id, ServiceClient client, HttpResponse antwort) => DruckAsync($"api/druck/stuecklisten/{id}", client, antwort));
+app.MapGet("/druck/preisliste", (int? kategorieId, ServiceClient client, HttpResponse antwort) => 
+    DruckAsync($"api/druck/preisliste{(kategorieId is null ? null : $"?kategorieId={kategorieId}")}", client, antwort));
+app.MapGet("/druck/drucklayouts/{id:int}", (int id, ServiceClient client, HttpResponse antwort) => DruckAsync($"api/druck/drucklayouts/{id}", client, antwort));
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.Run();
+
+// Öffnet sich in einem eigenen Tab, deshalb steht dort auch eine Fehlermeldung.
+static async Task<IResult> DruckAsync(string pfad, ServiceClient client, HttpResponse antwort)
+{
+    antwort.Headers.CacheControl = "no-store";
+    antwort.Headers.XContentTypeOptions = "nosniff";
+    try
+    {
+        var (inhalt, typ, dateiname) = await client.DateiAsync(pfad);
+        var anzeige = new ContentDispositionHeaderValue("inline");
+        anzeige.SetHttpFileName(dateiname);
+        antwort.Headers.ContentDisposition = anzeige.ToString();
+        return Results.File(inhalt, typ);
+    }
+    catch (ServiceFehler e)
+    {
+        return Results.Text(e.Message, "text/plain; charset=utf-8", statusCode: StatusCodes.Status502BadGateway);
+    }
+}

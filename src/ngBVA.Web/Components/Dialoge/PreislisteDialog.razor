@@ -1,0 +1,27 @@
+@* Fragt die Kategorie ab. Das PDF öffnet ein Link, weil der Browser einen neuen Tab sonst blockieren kann. *@
+
+<PflegeDialog Titel="Preisliste drucken" Geschlossen="Geschlossen">
+    <label class="es-field">
+        <span class="es-label">Kategorie</span>
+        <select class="es-input" name="preisliste-kategorie" autofocus @bind="_kategorieId">
+            <option value="">Alle Kategorien</option>
+            @foreach (var knoten in Kategorien)
+            {
+                <option value="@knoten.Kategorie.Id">@knoten.Eingerueckt</option>
+            }
+        </select>
+        <span class="es-hint">Enthält alle aktiven Leistungen der Kategorie und ihrer Unterkategorien.</span>
+    </label>
+    <div><a class="es-button es-button-primary" data-aktion="preisliste-oeffnen" target="_blank" href="@($"druck/preisliste{(_kategorieId is { } id ? $"?kategorieId={id}" : null)}")">PDF öffnen</a></div>
+</PflegeDialog>
+
+@code {
+    private int? _kategorieId;
+
+    [Parameter, EditorRequired] public List<LeistungKategorieKnoten> Kategorien { get; set; } = [];
+    /// <summary>Vorbelegte Kategorie, z.B. aus dem Filter der Seite.</summary>
+    [Parameter] public int? KategorieId { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    protected override void OnInitialized() => _kategorieId = KategorieId;
+}

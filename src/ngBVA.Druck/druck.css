@@ -1,0 +1,185 @@
+/* Farben des E&S-Designs. Liberation Sans ist die Schrift im Druck-Container. */
+html {
+    -webkit-print-color-adjust: exact;
+}
+
+body {
+    margin: 0;
+    font: 9.5pt/1.35 "Liberation Sans", Arial, sans-serif;
+    color: #1A2229;
+}
+
+h1 {
+    margin: 0 0 2mm;
+    font-size: 15pt;
+    color: #053D61;
+    overflow-wrap: anywhere;
+}
+
+dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 1mm 4mm;
+    margin: 0 0 5mm;
+}
+
+dt {
+    color: #505152;
+}
+
+dd {
+    margin: 0;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+thead {
+    display: table-header-group;
+}
+
+tr {
+    break-inside: avoid;
+}
+
+th {
+    background: #053D61;
+    color: #FFFFFF;
+    text-align: left;
+}
+
+th, td {
+    padding: 1.5mm 2mm;
+    border-bottom: 1px solid #D5DEE4;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.kurz {
+    white-space: nowrap;
+    overflow-wrap: normal;
+}
+
+.zahl {
+    text-align: right;
+    white-space: nowrap;
+}
+
+/* Kopf und Fuß sind eigene Dokumente, die der Browser in den Seitenrand setzt. */
+.rand {
+    box-sizing: border-box;
+    flex: none;
+    width: 210mm;
+    padding: 0 15mm;
+    font-size: 9pt;
+    line-height: 4.2mm;
+}
+
+.rand > div {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 4mm;
+}
+
+.rand > .kopf {
+    align-items: end;
+    padding-bottom: 2mm;
+    border-bottom: 1px solid #D5DEE4;
+}
+
+.rand > .fuss {
+    padding-top: 2mm;
+    border-top: 1px solid #D5DEE4;
+}
+
+.rand p {
+    margin: 0;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.rand .mitte {
+    text-align: center;
+}
+
+.rand .rechts {
+    text-align: right;
+}
+
+.rand img {
+    display: block;
+    max-width: 50mm;
+    height: 12mm;
+    margin-bottom: 1mm;
+    object-fit: contain;
+    object-position: left;
+}
+
+/* Kopf nur auf der ersten Seite, am Anfang des Inhalts. */
+.briefkopf {
+    margin-bottom: 6mm;
+}
+
+.briefkopf img {
+    display: block;
+    max-width: 90mm;
+    height: 30mm;
+    margin-bottom: 4mm;
+    object-fit: contain;
+    object-position: left;
+}
+
+.briefkopf > div {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 4mm;
+    align-items: end;
+}
+
+.briefkopf p {
+    margin: 0;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.briefkopf .mitte {
+    text-align: center;
+}
+
+.briefkopf .rechts {
+    text-align: right;
+}
+
+.preisliste {
+    table-layout: fixed;
+}
+
+.preisliste th, .preisliste td {
+    box-sizing: border-box;
+    border: 1px solid #B8C6D0;
+    vertical-align: middle;
+}
+
+.preisliste tbody tr:nth-child(even) {
+    background: #F2F2F2;
+}
+
+.preisliste .name {
+    width: 22%;
+}
+
+.preisliste .art {
+    width: 13%;
+}
+
+.preisliste .preis {
+    width: 13%;
+}
+
+.preisliste .text {
+    white-space: pre-line;
+}

@@ -22,6 +22,115 @@ namespace ngBVA.Daten.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.AufLeistung", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("AktivKz")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Bezeichnung")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("KategorieId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Lieferscheintext")
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("Preis")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<string>("Rechnungstext")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("Reihenfolge")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ReparaturText")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("StuecklisteId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Bezeichnung")
+                        .IsUnique();
+
+                    b.HasIndex("KategorieId");
+
+                    b.HasIndex("StuecklisteId");
+
+                    b.ToTable("aufLeistung", t =>
+                        {
+                            t.HasCheckConstraint("CK_aufLeistung_Preis", "\"Preis\" >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.AufLeistungKategorie", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("AktivKz")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Bezeichnung")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("Leistungsart")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ParentId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ParentId", "Bezeichnung")
+                        .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("ParentId", "Bezeichnung"), false);
+
+                    b.ToTable("aufLeistungKategorie", t =>
+                        {
+                            t.HasCheckConstraint("CK_aufLeistungKategorie_Leistungsart", "(\"ParentId\" IS NULL) = (\"Leistungsart\" IS NOT NULL)");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            AktivKz = true,
+                            Bezeichnung = "Reparatur",
+                            Leistungsart = 1
+                        },
+                        new
+                        {
+                            Id = 2,
+                            AktivKz = true,
+                            Bezeichnung = "Produkt",
+                            Leistungsart = 2
+                        },
+                        new
+                        {
+                            Id = 3,
+                            AktivKz = true,
+                            Bezeichnung = "Dienstleistung",
+                            Leistungsart = 3
+                        });
+                });
+
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.DokArt", b =>
                 {
                     b.Property<int>("Id")
@@ -115,6 +224,70 @@ namespace ngBVA.Daten.Migrations
                     b.HasIndex("ArtId");
 
                     b.ToTable("dokDokument");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.DrkLayout", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("AktivKz")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Bezeichnung")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("Dokument")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("FussLinks")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FussMitte")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FussRechts")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("KopfErsteSeiteKz")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("KopfLinks")
+                        .HasColumnType("text");
+
+                    b.Property<string>("KopfMitte")
+                        .HasColumnType("text");
+
+                    b.Property<string>("KopfRechts")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Bezeichnung")
+                        .IsUnique();
+
+                    b.HasIndex("Dokument")
+                        .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("Dokument"), false);
+
+                    b.ToTable("drkLayout");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            AktivKz = true,
+                            Bezeichnung = "Standard",
+                            FussRechts = "Seite {Seite} von {Seiten}",
+                            KopfErsteSeiteKz = false,
+                            KopfMitte = "{Titel}",
+                            KopfRechts = "{Datum}"
+                        });
                 });
 
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiBuchung", b =>
@@ -598,6 +771,34 @@ namespace ngBVA.Daten.Migrations
 
                             t.HasCheckConstraint("CK_teiTeilMerkmal_GenauEinWert", "num_nonnulls(\"WertZahl\", \"WertText\", \"MerkmalWertId\") = 1");
                         });
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.AufLeistung", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.AufLeistungKategorie", "Kategorie")
+                        .WithMany()
+                        .HasForeignKey("KategorieId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ngBVA.Daten.Entitaeten.TeiStueckliste", "Stueckliste")
+                        .WithMany()
+                        .HasForeignKey("StuecklisteId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Kategorie");
+
+                    b.Navigation("Stueckliste");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.AufLeistungKategorie", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.AufLeistungKategorie", "Parent")
+                        .WithMany()
+                        .HasForeignKey("ParentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Parent");
                 });
 
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.DokDok2Tab", b =>

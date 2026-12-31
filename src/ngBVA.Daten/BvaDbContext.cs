@@ -24,6 +24,9 @@ public class BvaDbContext(DbContextOptions<BvaDbContext> options) : DbContext(op
     public DbSet<DokArt> DokumentArten => Set<DokArt>();
     public DbSet<DokDokument> Dokumente => Set<DokDokument>();
     public DbSet<DokDok2Tab> DokumentZuordnungen => Set<DokDok2Tab>();
+    public DbSet<DrkLayout> Drucklayouts => Set<DrkLayout>();
+    public DbSet<AufLeistungKategorie> LeistungKategorien => Set<AufLeistungKategorie>();
+    public DbSet<AufLeistung> Leistungen => Set<AufLeistung>();
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -115,6 +118,26 @@ public class BvaDbContext(DbContextOptions<BvaDbContext> options) : DbContext(op
             new DokArt { Id = 2, Bezeichnung = "Bild", IstBild = true });
         modelBuilder.Entity<DokDok2Tab>().HasKey(x => new { x.DokumentId, x.KlasseId, x.KlasseKey });
         modelBuilder.Entity<DokDok2Tab>().HasIndex(x => new { x.KlasseId, x.KlasseKey });
+
+        // Je Dokument höchstens ein Layout und genau ein Standard, deshalb zählt auch die leere Angabe als gleich.
+        modelBuilder.Entity<DrkLayout>().HasIndex(x => x.Dokument).IsUnique().AreNullsDistinct(false);
+        modelBuilder.Entity<DrkLayout>().HasIndex(x => x.Bezeichnung).IsUnique();
+        modelBuilder.Entity<DrkLayout>().HasData(new DrkLayout
+        {
+            Id = DrkLayout.StandardId, Bezeichnung = "Standard", KopfMitte = "{Titel}", KopfRechts = "{Datum}", FussRechts = "Seite {Seite} von {Seiten}",
+        });
+
+        // Auf der obersten Ebene ist ParentId leer, auch dort sind Bezeichnungen eindeutig.
+        modelBuilder.Entity<AufLeistungKategorie>().HasIndex(x => new { x.ParentId, x.Bezeichnung }).IsUnique().AreNullsDistinct(false);
+        modelBuilder.Entity<AufLeistungKategorie>().ToTable(t => t.HasCheckConstraint("CK_aufLeistungKategorie_Leistungsart",
+            "(\"ParentId\" IS NULL) = (\"Leistungsart\" IS NOT NULL)"));
+        modelBuilder.Entity<AufLeistungKategorie>().HasData(
+            new AufLeistungKategorie { Id = 1, Bezeichnung = "Reparatur", Leistungsart = Leistungsart.Reparatur },
+            new AufLeistungKategorie { Id = 2, Bezeichnung = "Produkt", Leistungsart = Leistungsart.Produkt },
+            new AufLeistungKategorie { Id = 3, Bezeichnung = "Dienstleistung", Leistungsart = Leistungsart.Dienstleistung });
+        modelBuilder.Entity<AufLeistung>().HasIndex(x => x.Bezeichnung).IsUnique();
+        modelBuilder.Entity<AufLeistung>().Property(x => x.Preis).HasPrecision(12, 2);
+        modelBuilder.Entity<AufLeistung>().ToTable(t => t.HasCheckConstraint("CK_aufLeistung_Preis", "\"Preis\" >= 0"));
 
         foreach (var typ in modelBuilder.Model.GetEntityTypes())
         {

@@ -39,10 +39,10 @@ public class ServiceClient(HttpClient http)
     public async Task HochladenAsync(string pfad, byte[] inhalt) =>
         (await SendenAsync(HttpMethod.Post, pfad, new ByteArrayContent(inhalt))).Dispose();
 
-    /// <summary>Inhalt, Typ und Dateiname eines Dokuments.</summary>
-    public async Task<(byte[] Inhalt, string Typ, string? Dateiname)> DokumentAsync(int id)
+    /// <summary>Inhalt, Typ und Dateiname, z.B. eines Dokuments oder eines erzeugten PDFs.</summary>
+    public async Task<(byte[] Inhalt, string Typ, string? Dateiname)> DateiAsync(string pfad)
     {
-        using var antwort = await SendenAsync(HttpMethod.Get, $"api/dokumente/{id}");
+        using var antwort = await SendenAsync(HttpMethod.Get, pfad);
         var kopf = antwort.Content.Headers;
         return (await antwort.Content.ReadAsByteArrayAsync(), kopf.ContentType!.ToString(), kopf.ContentDisposition?.FileNameStar ?? kopf.ContentDisposition?.FileName);
     }

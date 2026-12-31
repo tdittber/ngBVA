@@ -1,0 +1,72 @@
+@page "/leistungen"
+@inject ServiceClient Client
+
+<StammListe @ref="_liste" T="LeistungDto" Spalten="Spalten" SpaltenSpeicher="leistungen" Titel="Leistungen" NeuText="Neue Leistung"
+            SuchText='x => $"{x.Id} {x.Bezeichnung} {x.Rechnungstext} {x.Lieferscheintext} {x.ReparaturText}"' IstAktiv="x => x.AktivKz" Schluessel="x => x.Id" Filter="Passt" Laden="LadenAsync">
+    <Filterleiste>
+        <select class="es-input app-suche" name="kategorie-filter" aria-label="Kategorie" value="@_kategorieId" @onchange="FilterGewechselt">
+            <option value="">Alle Kategorien</option>
+            @foreach (var knoten in _auswahl)
+            {
+                <option value="@knoten.Kategorie.Id">@knoten.Eingerueckt</option>
+            }
+        </select>
+        <button type="button" class="es-button es-button-compact" data-aktion="preisliste" @onclick="() => _preisliste = true">Preisliste drucken</button>
+    </Filterleiste>
+    <Details Context="x"><LeistungAnsicht @key="x.Id" Satz="x" Kategorien="_kategorien" Stuecklisten="_stuecklisten" Geaendert="_ => _liste.AktualisierenAsync()" /></Details>
+    <NeuDetails><LeistungAnsicht Kategorien="_kategorien" Stuecklisten="_stuecklisten" KategorieId="_kategorieId" Geaendert="AngelegtAsync" /></NeuDetails>
+</StammListe>
+@if (_preisliste)
+{
+    <PreislisteDialog Kategorien="_auswahl" KategorieId="_kategorieId" Geschlossen="() => _preisliste = false" />
+}
+
+@code {
+    private Spalte<LeistungDto>[] Spalten { get; } =
+    [
+        new("ID", x => x.Id),
+        new("Bezeichnung", x => x.Bezeichnung) { Fest = true },
+        new("Kategorie", x => x.Kategorie),
+        new("Leistungsart", x => x.Leistungsart),
+        new("Preis", x => x.Preis) { Zahl = true, Inhalt = x => b => b.AddContent(0, $"{x.Preis.ToString("#,0.00", CultureInfo.GetCultureInfo("de-DE"))}\u00A0€") },
+        new("Reihenfolge", x => x.Reihenfolge) { Zahl = true },
+    ];
+
+    private StammListe<LeistungDto> _liste = null!;
+    private List<LeistungKategorieDto> _kategorien = [];
+    private List<LeistungKategorieKnoten> _auswahl = [];
+    private List<StuecklisteDto> _stuecklisten = [];
+    private int? _kategorieId;
+    private HashSet<int>? _erlaubt;
+    private bool _preisliste;
+
+    private async Task<List<LeistungDto>> LadenAsync(bool auchInaktive)
+    {
+        var kategorien = Client.HolenAsync<List<LeistungKategorieDto>>("api/leistungskategorien?auchInaktive=true");
+        var stuecklisten = Client.HolenAsync<List<StuecklisteDto>>("api/stuecklisten?auchInaktive=true");
+        var laden = Client.HolenAsync<List<LeistungDto>>($"api/leistungen?auchInaktive={auchInaktive}");
+        await Task.WhenAll(kategorien, stuecklisten, laden);
+        (_kategorien, _stuecklisten) = (await kategorien, await stuecklisten);
+        var leistungen = await laden;
+        // Inaktive Kategorien nur, solange es dort noch angezeigte Leistungen gibt.
+        var benutzt = leistungen.Select(l => l.KategorieId).ToHashSet();
+        _auswahl = LeistungKategorieBaum.Sortieren(_kategorien.FindAll(k => k.AktivKz || benutzt.Contains(k.Id) || k.Id == _kategorieId));
+        Filtern(_kategorieId);
+        StateHasChanged();
+        return leistungen;
+    }
+
+    private void FilterGewechselt(ChangeEventArgs e) => Filtern(int.TryParse(e.Value?.ToString(), out var id) ? id : null);
+
+    private void Filtern(int? kategorieId) => (_kategorieId, _erlaubt) =
+        (kategorieId, kategorieId is { } id ? LeistungKategorieBaum.MitUntergeordneten(_kategorien, id) : null);
+
+    private bool Passt(LeistungDto leistung) => _erlaubt?.Contains(leistung.KategorieId) != false;
+
+    // Die neue Leistung soll sichtbar sein, auch wenn sie nicht zum Filter passt.
+    private Task AngelegtAsync(int id)
+    {
+        Filtern(null);
+        return _liste.AktualisierenAsync(id);
+    }
+}

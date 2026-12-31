@@ -1,0 +1,122 @@
+@* Pflege einer Leistung. Ohne Satz wird eine neue angelegt. Mit @key je Leistung verwenden. *@
+@inject ServiceClient Client
+
+<section class="app-detail app-leistung" aria-label="@Titel">
+    <h2 class="es-section-title">@Titel</h2>
+    @if (_fehler is not null)
+    {
+        <div class="es-error-bar" role="alert">@_fehler</div>
+    }
+    else if (_gespeichert)
+    {
+        <div class="es-success-bar" role="status">Gespeichert.</div>
+    }
+    <form class="app-leistungsfelder" data-bereich="leistung" @onsubmit="SpeichernAsync" @onsubmit:preventDefault>
+        <label class="es-field"><span class="es-label">Bezeichnung</span><input class="es-input" name="bezeichnung" required @ref="_bezeichnungFeld" @bind="_bezeichnung" /></label>
+        <label class="es-field">
+            <span class="es-label">Kategorie</span>
+            <select class="es-input" name="kategorie" required @bind="_kategorieId">
+                <option value="">Bitte wählen</option>
+                @foreach (var knoten in LeistungKategorieBaum.Sortieren(Kategorien.FindAll(k => k.AktivKz || k.Id == Satz?.KategorieId)))
+                {
+                    <option value="@knoten.Kategorie.Id">@knoten.Eingerueckt</option>
+                }
+            </select>
+        </label>
+        <label class="es-field"><span class="es-label">Preis netto (€)</span><input class="es-input" type="number" name="preis" min="0" step="0.01" required @bind="_preis" /></label>
+        <label class="es-field"><span class="es-label">Reihenfolge auf der Preisliste</span><input class="es-input" type="number" name="reihenfolge" step="1" placeholder="leer = am Ende" @bind="_reihenfolge" /></label>
+        <label class="es-field"><span class="es-label">Rechnungstext</span><textarea class="es-input" name="rechnungstext" rows="2" placeholder="leer = Bezeichnung" @bind="_rechnungstext"></textarea></label>
+        <label class="es-field"><span class="es-label">Lieferscheintext</span><textarea class="es-input" name="lieferscheintext" rows="2" placeholder="leer = Bezeichnung" @bind="_lieferscheintext"></textarea></label>
+        @* Ein ausgefülltes Feld bleibt nach einem Wechsel der Kategorie sichtbar, damit es sich leeren lässt. *@
+        @if (Art is { } a && LeistungRegeln.MitReparaturText(a) || !string.IsNullOrWhiteSpace(_reparaturText))
+        {
+            <label class="es-field"><span class="es-label">Reparatur-Text (Beschreibung auf der Preisliste)</span><textarea class="es-input" name="reparaturtext" rows="3" @bind="_reparaturText"></textarea></label>
+        }
+        @if (Art is { } b && LeistungRegeln.MitStueckliste(b) || _stuecklisteId is not null)
+        {
+            <label class="es-field">
+                <span class="es-label">Stückliste</span>
+                <select class="es-input" name="stueckliste" @bind="_stuecklisteId">
+                    <option value="">Keine</option>
+                    @foreach (var liste in Stuecklisten.Where(s => s.AktivKz || s.Id == Satz?.StuecklisteId))
+                    {
+                        <option value="@liste.Id">@liste.Bezeichnung</option>
+                    }
+                </select>
+            </label>
+        }
+        <div class="app-leistungsaktion">
+            <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
+            <button type="submit" class="es-button" data-aktion="speichern" disabled="@_laeuft">@(Satz is null ? "Anlegen" : "Speichern")</button>
+        </div>
+    </form>
+</section>
+
+@code {
+    private ElementReference _bezeichnungFeld;
+    private string _bezeichnung = "";
+    private int? _kategorieId;
+    private decimal? _preis;
+    private int? _reihenfolge;
+    private string? _rechnungstext;
+    private string? _lieferscheintext;
+    private string? _reparaturText;
+    private int? _stuecklisteId;
+    private bool _aktiv = true;
+    private string? _fehler;
+    private bool _gespeichert;
+    private bool _laeuft;
+
+    [Parameter] public LeistungDto? Satz { get; set; }
+    [Parameter, EditorRequired] public List<LeistungKategorieDto> Kategorien { get; set; } = [];
+    [Parameter, EditorRequired] public List<StuecklisteDto> Stuecklisten { get; set; } = [];
+    /// <summary>Vorbelegte Kategorie einer neuen Leistung.</summary>
+    [Parameter] public int? KategorieId { get; set; }
+    /// <summary>Die Leistung wurde gespeichert. Liefert ihre Id.</summary>
+    [Parameter] public EventCallback<int> Geaendert { get; set; }
+
+    private string Titel => Satz is null ? "Neue Leistung" : $"{Satz.Id} · {Satz.Bezeichnung}";
+    private Leistungsart? Art => Kategorien.Find(k => k.Id == _kategorieId)?.Leistungsart;
+
+    // Nur einmal: Beim Neuladen der Liste sollen noch nicht gespeicherte Eingaben stehen bleiben.
+    protected override void OnInitialized()
+    {
+        _kategorieId = Satz?.KategorieId ?? KategorieId;
+        if (Satz is null)
+            return;
+        (_bezeichnung, _preis, _reihenfolge, _aktiv) = (Satz.Bezeichnung, Satz.Preis, Satz.Reihenfolge, Satz.AktivKz);
+        (_rechnungstext, _lieferscheintext, _reparaturText, _stuecklisteId) = (Satz.Rechnungstext, Satz.Lieferscheintext, Satz.ReparaturText, Satz.StuecklisteId);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && Satz is null)
+            await _bezeichnungFeld.FocusAsync();
+    }
+
+    private async Task SpeichernAsync()
+    {
+        if (_laeuft)
+            return;
+        (_laeuft, _fehler, _gespeichert) = (true, null, false);
+        try
+        {
+            if (_kategorieId is not { } kategorie)
+                throw new ServiceFehler("Bitte eine Kategorie wählen.");
+            if (_preis is not { } preis)
+                throw new ServiceFehler("Bitte einen Preis eingeben.");
+            var id = await Client.SpeichernAsync("api/leistungen", Satz?.Id, new LeistungEingabe(_bezeichnung, kategorie, preis,
+                _rechnungstext, _lieferscheintext, _reparaturText, _stuecklisteId, _reihenfolge, _aktiv));
+            _gespeichert = true;
+            await Geaendert.InvokeAsync(id);
+        }
+        catch (ServiceFehler e)
+        {
+            _fehler = e.Message;
+        }
+        finally
+        {
+            _laeuft = false;
+        }
+    }
+}

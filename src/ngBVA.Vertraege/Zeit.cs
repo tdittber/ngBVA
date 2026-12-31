@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace ngBVA.Web;
+namespace ngBVA.Vertraege;
 
 /// <summary>Zeitpunkte kommen in UTC und werden in deutscher Zeit angezeigt, unabhängig von der Zeitzone des Servers.</summary>
 public static class Zeit
@@ -9,6 +9,10 @@ public static class Zeit
 
     public static string Anzeigen(DateTime utc) =>
         TimeZoneInfo.ConvertTimeFromUtc(utc, _zone).ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture);
+
+    /// <summary>Monat in deutscher Zeit, z.B. März 2026.</summary>
+    public static string Monat(DateTime utc) =>
+        TimeZoneInfo.ConvertTimeFromUtc(utc, _zone).ToString("MMMM yyyy", CultureInfo.GetCultureInfo("de-DE"));
 
     /// <summary>Mitternacht zu Beginn des Tages in deutscher Zeit.</summary>
     public static DateTimeOffset Tagesbeginn(DateOnly tag)

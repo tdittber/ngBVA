@@ -2,6 +2,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /quelle
 COPY src/ngBVA.Daten/ngBVA.Daten.csproj src/ngBVA.Daten/
 COPY src/ngBVA.Vertraege/ngBVA.Vertraege.csproj src/ngBVA.Vertraege/
+COPY src/ngBVA.Druck/ngBVA.Druck.csproj src/ngBVA.Druck/
 COPY src/ngBVA.Service/ngBVA.Service.csproj src/ngBVA.Service/
 RUN dotnet restore src/ngBVA.Service
 COPY src/ src/

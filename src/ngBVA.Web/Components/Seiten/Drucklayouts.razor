@@ -1,0 +1,16 @@
+@page "/stammdaten/drucklayouts"
+@inject ServiceClient Client
+
+<StammListe T="DrucklayoutDto" Spalten="_spalten" Titel="Drucklayouts" NeuText="Neues Drucklayout" SuchText="x => x.Bezeichnung" IstAktiv="x => x.AktivKz"
+            Laden="@(inaktive => Client.HolenAsync<List<DrucklayoutDto>>($"api/drucklayouts?auchInaktive={inaktive}"))">
+    <Dialog Context="d"><DrucklayoutDialog Satz="d.Satz" Geschlossen="d.Geschlossen" /></Dialog>
+</StammListe>
+
+@code {
+    private static readonly Spalte<DrucklayoutDto>[] _spalten =
+    [
+        new("Bezeichnung", x => x.Bezeichnung),
+        new("Gilt für", x => x.Dokument is { } dokument ? DruckTexte.Titel(dokument) : "Alle Dokumente"),
+        new("Logo", x => x.LogoId is null ? "Nein" : "Ja"),
+    ];
+}

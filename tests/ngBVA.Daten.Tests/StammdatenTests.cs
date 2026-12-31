@@ -20,7 +20,7 @@ public class StammdatenTests(Datenbank datenbank)
     }
 
     public static TheoryData<string> NichtLoeschbar => new(
-        "Teil", "Familie", "Merkmal", "Katalog", "Katalogwert", "Einheitenkatalog", "Lagerort", "Stueckliste", "Kategorie", "Lieferant");
+        "Teil", "Familie", "Merkmal", "Katalog", "Katalogwert", "Einheitenkatalog", "Lagerort", "Stueckliste", "Kategorie", "Lieferant", "Leistung", "Leistungskategorie");
 
     [Theory]
     [MemberData(nameof(NichtLoeschbar))]
@@ -36,6 +36,8 @@ public class StammdatenTests(Datenbank datenbank)
             "Katalogwert" => new TeiMerkmalWert { Wert = "radial", Katalog = Testdaten.Katalog() },
             "Einheitenkatalog" => new TeiEinheitKatalog { Bezeichnung = Testdaten.Name("Einheiten") },
             "Lagerort" => Testdaten.Lagerort(),
+            "Leistung" => new AufLeistung { Bezeichnung = Testdaten.Name("L"), KategorieId = 1 },
+            "Leistungskategorie" => new AufLeistungKategorie { Bezeichnung = Testdaten.Name("LK"), ParentId = 1 },
             "Kategorie" => new TeiStuecklisteKategorie { Bezeichnung = Testdaten.Name("K") },
             "Stueckliste" => new TeiStueckliste { Bezeichnung = Testdaten.Name("SL") },
             _ => new TeiLieferant { Name = Testdaten.Name("Lieferant") },

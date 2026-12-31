@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/ngBVA.Daten/ngBVA.Daten.csproj" />
+    <Project Path="src/ngBVA.Druck/ngBVA.Druck.csproj" />
     <Project Path="src/ngBVA.Service/ngBVA.Service.csproj" />
     <Project Path="src/ngBVA.Vertraege/ngBVA.Vertraege.csproj" />
     <Project Path="src/ngBVA.Web/ngBVA.Web.csproj" />

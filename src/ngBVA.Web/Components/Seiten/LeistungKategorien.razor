@@ -1,0 +1,21 @@
+@page "/stammdaten/leistungs-kategorien"
+@inject ServiceClient Client
+
+<StammListe T="LeistungKategorieKnoten" Spalten="_spalten" Ordnen="Ordnen" Titel="Leistungs-Kategorien" NeuText="Neue Kategorie" SuchText="x => x.Kategorie.Bezeichnung" IstAktiv="x => x.Kategorie.AktivKz" Laden="LadenAsync">
+    <Dialog Context="d"><LeistungKategorieDialog Satz="d.Satz?.Kategorie" Geschlossen="d.Geschlossen" /></Dialog>
+</StammListe>
+
+@code {
+    private static readonly Spalte<LeistungKategorieKnoten>[] _spalten =
+    [
+        new("Bezeichnung", x => x.Eingerueckt),
+        new("Leistungsart", x => x.Kategorie.Leistungsart),
+    ];
+
+    private async Task<List<LeistungKategorieKnoten>> LadenAsync(bool auchInaktive) =>
+        LeistungKategorieBaum.Sortieren(await Client.HolenAsync<List<LeistungKategorieDto>>($"api/leistungskategorien?auchInaktive={auchInaktive}"));
+
+    // Der Baum bleibt erhalten, sortiert wird innerhalb jeder Ebene.
+    private static List<LeistungKategorieKnoten> Ordnen(List<LeistungKategorieKnoten> knoten, bool absteigend) =>
+        LeistungKategorieBaum.Sortieren(knoten.ConvertAll(k => k.Kategorie), absteigend);
+}

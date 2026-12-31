@@ -543,4 +543,78 @@ public class ServiceTests(ServiceFixture fixture) : IClassFixture<ServiceFixture
         Assert.True(zuViel.IsError);
         Assert.Contains("reicht nicht", Text(zuViel));
     }
+
+    [Fact]
+    public async Task Leistungskategorien_erben_ihre_Leistungsart()
+    {
+        async Task AbgelehntAsync(int? id, LeistungKategorieEingabe e, string meldung)
+        {
+            var antwort = id is null ? await _http.PostAsJsonAsync("/api/leistungskategorien", e) : await _http.PutAsJsonAsync($"/api/leistungskategorien/{id}", e);
+            Assert.Equal(HttpStatusCode.Conflict, antwort.StatusCode);
+            Assert.Contains(meldung, (string)(await antwort.Content.ReadFromJsonAsync<JsonNode>())!["detail"]!);
+        }
+        async Task<LeistungKategorieDto> SatzAsync(int id) => (await _http.GetFromJsonAsync<List<LeistungKategorieDto>>("/api/leistungskategorien?auchInaktive=true"))!.Single(k => k.Id == id);
+        async Task AendernAsync(int id, LeistungKategorieEingabe e) => Assert.Equal(HttpStatusCode.NoContent, (await _http.PutAsJsonAsync($"/api/leistungskategorien/{id}", e)).StatusCode);
+
+        Assert.Equal((Leistungsart.Reparatur, Leistungsart.Produkt, Leistungsart.Dienstleistung), ((await SatzAsync(1)).Leistungsart, (await SatzAsync(2)).Leistungsart, (await SatzAsync(3)).Leistungsart));
+        var (oben, mitte, unten) = (Name("Oben"), Name("Mitte"), Name("Unten"));
+        await AbgelehntAsync(null, new(oben), "Leistungsart wählen");
+        await AbgelehntAsync(null, new(oben, 999999), "nicht vorhanden");
+        var obenId = await NeuAsync("/api/leistungskategorien", new LeistungKategorieEingabe(oben, null, Leistungsart.Reparatur));
+        await AbgelehntAsync(null, new(oben, null, Leistungsart.Produkt), "bereits vorhanden");
+        // Eine angegebene Leistungsart zählt unterhalb nicht.
+        var mitteId = await NeuAsync("/api/leistungskategorien", new LeistungKategorieEingabe(mitte, obenId, Leistungsart.Produkt));
+        var untenId = await NeuAsync("/api/leistungskategorien", new LeistungKategorieEingabe(unten, mitteId));
+        Assert.Equal(Leistungsart.Reparatur, (await SatzAsync(untenId)).Leistungsart);
+        // Dieselbe Bezeichnung ist nur innerhalb einer Kategorie verboten.
+        await AbgelehntAsync(null, new(mitte, obenId), "bereits vorhanden");
+        await NeuAsync("/api/leistungskategorien", new LeistungKategorieEingabe(mitte, 2));
+        await AbgelehntAsync(obenId, new(oben, untenId), "unter sich selbst");
+        await AbgelehntAsync(obenId, new(oben, obenId), "unter sich selbst");
+
+        await AendernAsync(obenId, new(oben, null, Leistungsart.Produkt));
+        Assert.Equal(Leistungsart.Produkt, (await SatzAsync(untenId)).Leistungsart);
+        await AendernAsync(obenId, new(oben, null, Leistungsart.Reparatur));
+
+        var leistung = await NeuAsync("/api/leistungen", new LeistungEingabe(Name("L"), untenId, 10));
+        await AbgelehntAsync(obenId, new(oben, null, Leistungsart.Produkt), "nicht mehr geändert");
+        await AbgelehntAsync(mitteId, new(mitte, 2), "nicht mehr geändert");
+        // Verschieben innerhalb derselben Art und Umbenennen bleiben möglich.
+        await AendernAsync(mitteId, new(mitte, 1));
+        await AendernAsync(obenId, new(oben + "x", null, Leistungsart.Produkt, false));
+        Assert.Equal($"Reparatur / {mitte} / {unten}", (await _http.GetFromJsonAsync<List<LeistungDto>>("/api/leistungen"))!.Single(l => l.Id == leistung).Kategorie);
+        Assert.Equal(HttpStatusCode.NotFound, (await _http.PutAsJsonAsync("/api/leistungskategorien/999999", new LeistungKategorieEingabe("x", 1))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Leistung_prueft_Preis_und_Felder_ihrer_Leistungsart()
+    {
+        var name = Name("L");
+        var liste = await NeuAsync("/api/stuecklisten", new StuecklisteEingabe(Name("SL")));
+        async Task AbgelehntAsync(LeistungEingabe e, string meldung)
+        {
+            var antwort = await _http.PostAsJsonAsync("/api/leistungen", e);
+            Assert.Equal(HttpStatusCode.Conflict, antwort.StatusCode);
+            Assert.Contains(meldung, (string)(await antwort.Content.ReadFromJsonAsync<JsonNode>())!["detail"]!);
+        }
+        await AbgelehntAsync(new(" ", 1, 1), "Bezeichnung");
+        await AbgelehntAsync(new(name, 999999, 1), "Kategorie wählen");
+        await AbgelehntAsync(new(name, 1, -0.01m), "zwischen 0");
+        await AbgelehntAsync(new(name, 1, LeistungRegeln.MaxPreis + 1), "zwischen 0");
+        await AbgelehntAsync(new(name, 1, 1.005m), "zwei Nachkommastellen");
+        await AbgelehntAsync(new(name, 2, 1, ReparaturText: "Elkos getauscht"), "keinen Reparatur-Text");
+        await AbgelehntAsync(new(name, 3, 1, StuecklisteId: liste), "keine Stückliste");
+        await AbgelehntAsync(new(name, 1, 1, StuecklisteId: 999999), "nicht vorhanden");
+        await NeuAsync("/api/leistungen", new LeistungEingabe(Name("L"), 2, 0, StuecklisteId: liste));
+
+        var id = await NeuAsync("/api/leistungen", new LeistungEingabe($" {name} ", 1, LeistungRegeln.MaxPreis, " ", "Karte\r\nrepariert", "Elkos getauscht", liste, 10));
+        async Task<LeistungDto?> SatzAsync(string filter = "") => (await _http.GetFromJsonAsync<List<LeistungDto>>($"/api/leistungen{filter}"))!.SingleOrDefault(l => l.Id == id);
+        Assert.Equal(new(id, name, 1, "Reparatur", Leistungsart.Reparatur, LeistungRegeln.MaxPreis, null, "Karte\nrepariert", "Elkos getauscht", liste, 10, true), await SatzAsync());
+        await AbgelehntAsync(new(name, 1, 1), "bereits vorhanden");
+        Assert.Equal(HttpStatusCode.Conflict, (await _http.PutAsJsonAsync($"/api/leistungen/{id}", new LeistungEingabe(name, 2, 1, ReparaturText: "noch da"))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await _http.PutAsJsonAsync($"/api/leistungen/{id}", new LeistungEingabe(name, 3, 5, AktivKz: false))).StatusCode);
+        Assert.Null(await SatzAsync());
+        Assert.Equal((Leistungsart.Dienstleistung, null, false), ((await SatzAsync("?auchInaktive=true"))!.Leistungsart, (await SatzAsync("?auchInaktive=true"))!.StuecklisteId, (await SatzAsync("?auchInaktive=true"))!.AktivKz));
+        Assert.Equal(HttpStatusCode.NotFound, (await _http.PutAsJsonAsync("/api/leistungen/999999", new LeistungEingabe(name, 1, 1))).StatusCode);
+    }
 }

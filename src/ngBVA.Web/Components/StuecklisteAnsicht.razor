@@ -9,6 +9,14 @@
             <div class="app-kartenaktionen app-rechts">
                 <button type="button" class="es-button es-button-compact" data-aktion="pruefen" disabled="@(_positionen is not { Count: > 0 })" @onclick="() => Oeffnen(Fenster.Pruefen)">Prüfen</button>
                 <button type="button" class="es-button es-button-compact" data-aktion="ausbuchen" disabled="@(_positionen is not { Count: > 0 } || !Satz.AktivKz)" @onclick="() => Oeffnen(Fenster.Ausbuchen)">Ausbuchen</button>
+                @if (_positionen is { Count: > 0 })
+                {
+                    <a class="es-button es-button-compact" data-aktion="drucken" href="druck/stuecklisten/@Satz.Id" target="_blank" title="Als PDF öffnen">Drucken</a>
+                }
+                else
+                {
+                    <button type="button" class="es-button es-button-compact" data-aktion="drucken" disabled>Drucken</button>
+                }
             </div>
         }
     </div>

@@ -1,0 +1,102 @@
+@inject ServiceClient Client
+
+<PflegeDialog Titel="@(Satz is null ? "Drucklayout anlegen" : "Drucklayout ändern")" Breit Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <label class="es-field"><span class="es-label">Bezeichnung</span><input class="es-input" name="bezeichnung" required autofocus @bind="_bezeichnung" /></label>
+    @if (Satz is null)
+    {
+        <label class="es-field">
+            <span class="es-label">Gilt für</span>
+            <select class="es-input" name="dokument" @bind="_dokument">
+                @foreach (var dokument in Enum.GetValues<DruckDokument>())
+                {
+                    <option value="@dokument">@DruckTexte.Titel(dokument)</option>
+                }
+            </select>
+        </label>
+    }
+    <div class="app-druckfelder">
+        <label class="es-field"><span class="es-label">Kopf links</span><textarea class="es-input" name="kopf-links" rows="3" @bind="_kopfLinks"></textarea></label>
+        <label class="es-field"><span class="es-label">Kopf Mitte</span><textarea class="es-input" name="kopf-mitte" rows="3" @bind="_kopfMitte"></textarea></label>
+        <label class="es-field"><span class="es-label">Kopf rechts</span><textarea class="es-input" name="kopf-rechts" rows="3" @bind="_kopfRechts"></textarea></label>
+        <label class="es-field"><span class="es-label">Fuß links</span><textarea class="es-input" name="fuss-links" rows="3" @bind="_fussLinks"></textarea></label>
+        <label class="es-field"><span class="es-label">Fuß Mitte</span><textarea class="es-input" name="fuss-mitte" rows="3" @bind="_fussMitte"></textarea></label>
+        <label class="es-field"><span class="es-label">Fuß rechts</span><textarea class="es-input" name="fuss-rechts" rows="3" @bind="_fussRechts"></textarea></label>
+    </div>
+    <label class="es-check"><input type="checkbox" name="kopf-erste-seite" @bind="_kopfErsteSeite" /> Kopf nur auf der ersten Seite, mit großem Logo</label>
+    <div class="es-hint">Platzhalter: @string.Join(", ", DruckTexte.Platzhalter.Select(p => $"{{{p}}}"))</div>
+    @if (Satz?.LogoId is { } logoId)
+    {
+        <div class="app-drucklogo">
+            <img src="dokumente/@logoId" alt="Aktuelles Logo" />
+            <label class="es-check"><input type="checkbox" name="logo-entfernen" @bind="_logoEntfernen" /> Logo entfernen</label>
+        </div>
+    }
+    <label class="es-field">
+        <span class="es-label">@(Satz?.LogoId is null ? "Logo" : "Neues Logo")</span>
+        <InputFile class="es-input app-datei" name="logo" accept="image/jpeg,image/png,image/webp" OnChange="e => _logo = e.File" />
+        <span class="es-hint">JPG, PNG oder WebP, höchstens @DruckTexte.MaxLogoMegabyte MB. Steht im Kopf links über dem Text.</span>
+    </label>
+    <AktivFeld Sichtbar="Satz?.Dokument is not null" @bind-Aktiv="_aktiv" />
+    @if (Satz is not null)
+    {
+        <div><a class="es-button es-button-compact" data-aktion="vorschau" href="druck/drucklayouts/@Satz.Id" target="_blank">Vorschau</a> <span class="es-hint">Zeigt den gespeicherten Stand.</span></div>
+    }
+</PflegeDialog>
+
+@code {
+    private int? _id;
+    private string _bezeichnung = "";
+    private DruckDokument _dokument = DruckDokument.Stueckliste;
+    private string? _kopfLinks;
+    private string? _kopfMitte = "{Titel}";
+    private string? _kopfRechts = "{Datum}";
+    private string? _fussLinks;
+    private string? _fussMitte;
+    private string? _fussRechts = "Seite {Seite} von {Seiten}";
+    private bool _kopfErsteSeite;
+    private bool _aktiv = true;
+    private bool _logoEntfernen;
+    private IBrowserFile? _logo;
+
+    [Parameter] public DrucklayoutDto? Satz { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    protected override void OnInitialized()
+    {
+        if (Satz is null)
+            return;
+        (_id, _bezeichnung, _aktiv, _kopfErsteSeite) = (Satz.Id, Satz.Bezeichnung, Satz.AktivKz, Satz.KopfErsteSeiteKz);
+        (_kopfLinks, _kopfMitte, _kopfRechts) = (Satz.KopfLinks, Satz.KopfMitte, Satz.KopfRechts);
+        (_fussLinks, _fussMitte, _fussRechts) = (Satz.FussLinks, Satz.FussMitte, Satz.FussRechts);
+    }
+
+    private async Task SpeichernAsync()
+    {
+        // Zuerst lesen, damit bei einer unbrauchbaren Datei noch nichts gespeichert ist.
+        var logo = _logo is null ? null : await LesenAsync(_logo);
+        // Die Id merken: Scheitert danach das Logo, legt ein zweiter Versuch nichts doppelt an.
+        _id = await Client.SpeichernAsync("api/drucklayouts", _id, new DrucklayoutEingabe(_bezeichnung, Satz is null ? _dokument : Satz.Dokument,
+            _kopfLinks, _kopfMitte, _kopfRechts, _fussLinks, _fussMitte, _fussRechts, _aktiv, _kopfErsteSeite));
+        if (logo is not null)
+            await Client.HochladenAsync($"api/drucklayouts/{_id}/logo", logo);
+        else if (_logoEntfernen)
+            await Client.LoeschenAsync($"api/drucklayouts/{_id}/logo");
+    }
+
+    private static async Task<byte[]> LesenAsync(IBrowserFile datei)
+    {
+        if (datei.Size > DruckTexte.MaxLogoBytes)
+            throw new ServiceFehler($"Das Logo ist größer als {DruckTexte.MaxLogoMegabyte} MB.");
+        using var inhalt = new MemoryStream();
+        try
+        {
+            await using var quelle = datei.OpenReadStream(DruckTexte.MaxLogoBytes);
+            await quelle.CopyToAsync(inhalt);
+        }
+        catch (Exception e) when (e is IOException or JSException or TimeoutException)
+        {
+            throw new ServiceFehler("Die Datei konnte nicht gelesen werden. Bitte erneut wählen.");
+        }
+        return inhalt.ToArray();
+    }
+}

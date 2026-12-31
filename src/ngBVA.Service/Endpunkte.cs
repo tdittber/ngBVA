@@ -21,7 +21,11 @@ public static class Endpunkte
         Stuecklisten(api.MapGroup("/stuecklisten").WithTags("Stücklisten"));
         StuecklisteKategorien(api.MapGroup("/stuecklistenkategorien").WithTags("Stücklisten-Kategorien"));
         Lieferanten(api.MapGroup("/lieferanten").WithTags("Lieferanten"));
+        LeistungKategorien(api.MapGroup("/leistungskategorien").WithTags("Leistungs-Kategorien"));
+        Leistungen(api.MapGroup("/leistungen").WithTags("Leistungen"));
         Dokumente(api.MapGroup("/dokumente").WithTags("Dokumente"));
+        Drucklayouts(api.MapGroup("/drucklayouts").WithTags("Drucklayouts"));
+        Druck(api.MapGroup("/druck").WithTags("Druck"));
     }
 
     private static void Teile(RouteGroupBuilder g)
@@ -81,6 +85,32 @@ public static class Endpunkte
             await dienst.UmbenennenAsync(id, e.Name, ct) ? Results.NoContent() : Results.NotFound());
         g.MapDelete("/{id:int}", async (int id, DokumentDienst dienst, CancellationToken ct) =>
             await dienst.DeaktivierenAsync(id, ct) ? Results.NoContent() : Results.NotFound());
+    }
+
+    private static void Drucklayouts(RouteGroupBuilder g)
+    {
+        g.MapGet("", (DrucklayoutDienst dienst, CancellationToken ct, bool auchInaktive = false) => dienst.AlleAsync(auchInaktive, ct));
+        g.MapPost("", async (DrucklayoutEingabe e, DrucklayoutDienst dienst, CancellationToken ct) =>
+            Results.Created((string?)null, new NeueId((await dienst.SpeichernAsync(null, e, ct))!.Value)));
+        g.MapPut("/{id:int}", async (int id, DrucklayoutEingabe e, DrucklayoutDienst dienst, CancellationToken ct) =>
+            await dienst.SpeichernAsync(id, e, ct) is null ? Results.NotFound() : Results.NoContent());
+        g.MapPost("/{id:int}/logo", async (int id, HttpRequest anfrage, DokumentDienst dienst, CancellationToken ct) =>
+            await dienst.LogoSetzenAsync(id, anfrage.Body, ct) ? Results.NoContent() : Results.NotFound())
+            .WithSummary("Die Datei steht unverändert im Anfragetext");
+        g.MapDelete("/{id:int}/logo", async (int id, DokumentDienst dienst, CancellationToken ct) =>
+            await dienst.LogoEntfernenAsync(id, ct) ? Results.NoContent() : Results.NotFound());
+    }
+
+    private static void Druck(RouteGroupBuilder g)
+    {
+        g.MapGet("/stuecklisten/{id:int}", async (int id, DruckDienst dienst, CancellationToken ct) => AlsDatei(await dienst.StuecklisteAsync(id, ct)))
+            .WithSummary("Stückliste als PDF");
+        g.MapGet("/preisliste", async (DruckDienst dienst, CancellationToken ct, int? kategorieId = null) => AlsDatei(await dienst.PreislisteAsync(kategorieId, ct)))
+            .WithSummary("Preisliste als PDF, mit den Leistungen aller untergeordneten Kategorien");
+        g.MapGet("/drucklayouts/{id:int}", async (int id, DruckDienst dienst, CancellationToken ct) => AlsDatei(await dienst.VorschauAsync(id, ct)))
+            .WithSummary("Vorschau eines Drucklayouts als PDF");
+
+        static IResult AlsDatei(DruckDienst.Pdf? pdf) => pdf is null ? Results.NotFound() : Results.File(pdf.Inhalt, "application/pdf", pdf.Name);
     }
 
     private static void Familien(RouteGroupBuilder g)
@@ -280,6 +310,24 @@ public static class Endpunkte
             new TeiLieferant { Name = Pflichtfeld.Pruefen(e.Name, "Name"), Kontaktdaten = e.Kontaktdaten, AktivKz = e.AktivKz ?? true }, ct));
         g.MapPut("/{id:int}", (int id, LieferantEingabe e, BvaDbContext db, CancellationToken ct) => AendernAsync<TeiLieferant>(db, id, e.AktivKz,
             l => (l.Name, l.Kontaktdaten) = (Pflichtfeld.Pruefen(e.Name, "Name"), e.Kontaktdaten), ct));
+    }
+
+    private static void LeistungKategorien(RouteGroupBuilder g)
+    {
+        g.MapGet("", (LeistungDienst dienst, CancellationToken ct, bool auchInaktive = false) => dienst.KategorienAsync(auchInaktive, ct));
+        g.MapPost("", async (LeistungKategorieEingabe e, LeistungDienst dienst, CancellationToken ct) =>
+            Results.Created((string?)null, new NeueId((await dienst.KategorieSpeichernAsync(null, e, ct))!.Value)));
+        g.MapPut("/{id:int}", async (int id, LeistungKategorieEingabe e, LeistungDienst dienst, CancellationToken ct) =>
+            await dienst.KategorieSpeichernAsync(id, e, ct) is null ? Results.NotFound() : Results.NoContent());
+    }
+
+    private static void Leistungen(RouteGroupBuilder g)
+    {
+        g.MapGet("", (LeistungDienst dienst, CancellationToken ct, bool auchInaktive = false) => dienst.LeistungenAsync(auchInaktive, ct));
+        g.MapPost("", async (LeistungEingabe e, LeistungDienst dienst, CancellationToken ct) =>
+            Results.Created((string?)null, new NeueId((await dienst.LeistungSpeichernAsync(null, e, ct))!.Value)));
+        g.MapPut("/{id:int}", async (int id, LeistungEingabe e, LeistungDienst dienst, CancellationToken ct) =>
+            await dienst.LeistungSpeichernAsync(id, e, ct) is null ? Results.NotFound() : Results.NoContent());
     }
 
     private static string Bezeichnung(string? wert) => Pflichtfeld.Pruefen(wert, "Bezeichnung");

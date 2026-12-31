@@ -1,0 +1,23 @@
+@* Rahmen für den Inhalt aller Dokumente. *@
+<!DOCTYPE html>
+<html lang="de">
+<head><meta charset="utf-8" /><title>@Titel</title><style>@((MarkupString)Vorlagen.Css)</style></head>
+<body>
+@if (Briefkopf is not null)
+{
+    <div class="briefkopf">
+        @if (Briefkopf.Logo is not null) { <img src="@Briefkopf.Logo" alt="" /> }
+        <div><p>@Briefkopf.Links</p><p class="mitte">@Briefkopf.Mitte</p><p class="rechts">@Briefkopf.Rechts</p></div>
+    </div>
+}
+<DynamicComponent Type="Inhalt" Parameters="Parameter" />
+</body>
+</html>
+
+@code {
+    [Parameter, EditorRequired] public string Titel { get; set; } = "";
+    [Parameter, EditorRequired] public Type Inhalt { get; set; } = null!;
+    /// <summary>Kopf nur auf der ersten Seite.</summary>
+    [Parameter] public Briefkopf? Briefkopf { get; set; }
+    [Parameter] public IDictionary<string, object>? Parameter { get; set; }
+}

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using ngBVA.Daten;
 using ngBVA.Daten.Dienste;
+using ngBVA.Druck;
 using ngBVA.Service;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -12,7 +13,17 @@ builder.Services.AddScoped<BuchungDienst>();
 builder.Services.AddScoped<DokumentDienst>();
 builder.Services.AddSingleton(sp => new DokumentAblage(sp.GetRequiredService<IConfiguration>()["Dokumente:Pfad"]
     ?? throw new InvalidOperationException("Dokumente:Pfad fehlt.")));
+builder.Services.AddScoped<DrucklayoutDienst>();
+builder.Services.AddScoped<DruckDienst>();
+builder.Services.AddScoped<Vorlagen>();
+builder.Services.AddHttpClient<GotenbergClient>((sp, http) =>
+{
+    http.BaseAddress = new Uri(sp.GetRequiredService<IConfiguration>()["Druck:Url"] ?? throw new InvalidOperationException("Druck:Url fehlt."));
+    // Kürzer als die Oberfläche wartet, damit sie die genaue Meldung bekommt.
+    http.Timeout = TimeSpan.FromSeconds(15);
+});
 builder.Services.AddScoped<FamilieDienst>();
+builder.Services.AddScoped<LeistungDienst>();
 builder.Services.AddScoped<MerkmalDienst>();
 builder.Services.AddScoped<StuecklisteDienst>();
 builder.Services.AddScoped<TeileDienst>();

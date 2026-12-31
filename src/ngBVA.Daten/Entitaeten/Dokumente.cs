@@ -29,6 +29,8 @@ public class DokDokument : IStammdatum
 public enum DokumentKlasse
 {
     Teil = 0,
+    /// <summary>Logo eines Drucklayouts.</summary>
+    Drucklayout = 1,
 }
 
 /// <summary>Ordnet ein Dokument einem Datensatz einer beliebigen Tabelle zu.</summary>

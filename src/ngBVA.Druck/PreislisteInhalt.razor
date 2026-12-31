@@ -1,0 +1,22 @@
+@using System.Globalization
+
+<table class="preisliste">
+    <thead><tr><th class="name">Bezeichnung</th><th class="art">Art</th><th>Beschreibung</th><th class="zahl preis">Preis</th></tr></thead>
+    <tbody>
+        @foreach (var pos in Positionen)
+        {
+            <tr>
+                <td>@pos.Bezeichnung</td>
+                <td>@pos.Art</td>
+                <td class="text">@pos.Beschreibung</td>
+                <td class="zahl">@pos.Preis.ToString("#,0.00", _deutsch)&nbsp;€</td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    private static readonly CultureInfo _deutsch = CultureInfo.GetCultureInfo("de-DE");
+
+    [Parameter, EditorRequired] public List<PreislistePosition> Positionen { get; set; } = [];
+}

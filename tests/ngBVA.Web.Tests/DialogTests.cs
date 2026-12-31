@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using ngBVA.Service;
+using ngBVA.Web.Components;
 using ngBVA.Web.Components.Dialoge;
 using ngBVA.Web.Components.Layout;
 using ngBVA.Web.Components.Seiten;
@@ -516,6 +517,7 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
     [InlineData(typeof(Kataloge))]
     [InlineData(typeof(Einheiten))]
     [InlineData(typeof(Lieferanten))]
+    [InlineData(typeof(LeistungKategorien))]
     public async Task Jede_Seite_oeffnet_ihren_Pflegedialog(Type seite)
     {
         var cut = Render(b => { b.OpenComponent(0, seite); b.CloseComponent(); });
@@ -888,8 +890,9 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         var seiten = typeof(MainLayout).Assembly.GetTypes()
             .SelectMany(t => t.GetCustomAttributes(typeof(RouteAttribute), false)).Select(r => ((RouteAttribute)r).Template);
         Assert.Equal(seiten.Order(), links.Order());
-        Assert.Equal(6, links.Count(l => l.StartsWith("/stammdaten/")));
+        Assert.Equal(8, links.Count(l => l.StartsWith("/stammdaten/")));
         Assert.Contains("/lagerorte", links);
+        Assert.Contains("/leistungen", links);
     }
 
     [Fact]
@@ -1008,6 +1011,136 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         Assert.Contains("max. Bestand", Koepfe());
         Assert.DoesNotContain("Mangel", Koepfe());
         Assert.Equal("Mangel", JSInterop.Invocations["localStorage.setItem"][^1].Arguments[1]);
+    }
+
+    [Fact]
+    public async Task Stueckliste_laesst_sich_erst_mit_Teilen_drucken()
+    {
+        var name = Name("Druck");
+        var id = await _client.AnlegenAsync("api/stuecklisten", new StuecklisteEingabe(name));
+        async Task<AngleSharp.Dom.IElement> KnopfAsync()
+        {
+            var satz = (await ListeAsync<StuecklisteDto>("stuecklisten")).Single(x => x.Id == id);
+            var cut = Render<StuecklisteAnsicht>(p => p.Add(x => x.Satz, satz).Add(x => x.Kategorien, []));
+            cut.WaitForElement("[data-bereich=positionen]");
+            return cut.Find("[data-aktion=drucken]");
+        }
+        Assert.True((await KnopfAsync()).HasAttribute("disabled"));
+
+        var teil = await _client.AnlegenAsync("api/teile", new TeilEingabe(Name("T"), await FamilieAsync()));
+        await _client.AnlegenAsync($"api/stuecklisten/{id}/positionen", new PositionEingabe(teil, 1));
+        var knopf = await KnopfAsync();
+        Assert.Equal(("druck/stuecklisten/" + id, "_blank"), (knopf.GetAttribute("href"), knopf.GetAttribute("target")));
+    }
+
+    [Fact]
+    public async Task Drucklayout_anlegen_und_mit_Logo_aendern()
+    {
+        var name = Name("Layout");
+        var cut = Oeffnen<DrucklayoutDialog>();
+        Assert.Empty(cut.FindAll("[data-aktion=vorschau]"));
+        await cut.Find("[name=bezeichnung]").ChangeAsync(name);
+        await cut.Find("[name=fuss-links]").ChangeAsync("{Firma}");
+        await SpeichernAsync(cut, erfolgreich: false);
+        Assert.Contains("{Firma}", cut.Find("[role=alert]").TextContent);
+        await cut.Find("[name=fuss-links]").ChangeAsync("E&S GmbH");
+        await cut.Find("[name=kopf-erste-seite]").ChangeAsync(true);
+        await SpeichernAsync(cut);
+
+        async Task<DrucklayoutDto> SatzAsync() => (await ListeAsync<DrucklayoutDto>("drucklayouts")).Single(x => x.Bezeichnung == name);
+        var satz = await SatzAsync();
+        Assert.Equal((DruckDokument.Stueckliste, "{Titel}", "E&S GmbH", null), (satz.Dokument, satz.KopfMitte, satz.FussLinks, satz.LogoId));
+
+        var aendern = Oeffnen<DrucklayoutDialog>(satz);
+        Assert.Empty(aendern.FindAll("[name=dokument]"));
+        Assert.True(satz.KopfErsteSeiteKz);
+        Assert.True(aendern.Find("[name=kopf-erste-seite]").HasAttribute("checked"));
+        Assert.Equal($"druck/drucklayouts/{satz.Id}", aendern.Find("[data-aktion=vorschau]").GetAttribute("href"));
+        aendern.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromBinary([0x89, .. "PNG-Testbild"u8], "logo.png"));
+        await SpeichernAsync(aendern);
+        satz = await SatzAsync();
+        Assert.NotNull(satz.LogoId);
+
+        var entfernen = Oeffnen<DrucklayoutDialog>(satz);
+        await entfernen.Find("[name=logo-entfernen]").ChangeAsync(true);
+        await SpeichernAsync(entfernen);
+        Assert.Null((await SatzAsync()).LogoId);
+
+        // Der Standard gilt immer und hat deshalb kein Aktiv-Feld.
+        var standard = (await ListeAsync<DrucklayoutDto>("drucklayouts")).Single(x => x.Dokument is null);
+        Assert.Empty(Oeffnen<DrucklayoutDialog>(standard).FindAll("[name=aktiv]"));
+    }
+
+    [Fact]
+    public async Task Leistungskategorie_zeigt_die_geerbte_Leistungsart()
+    {
+        var name = Name("SMT");
+        var cut = Oeffnen<LeistungKategorieDialog>();
+        Assert.NotNull(cut.Find("[name=leistungsart]"));
+        await cut.Find("[name=bezeichnung]").ChangeAsync(name);
+        await cut.Find("[name=parent]").ChangeAsync("2");
+        Assert.Empty(cut.FindAll("[name=leistungsart]"));
+        Assert.Contains("Produkt", cut.Find("[data-bereich=geerbt]").TextContent);
+        await SpeichernAsync(cut);
+        var satz = (await ListeAsync<LeistungKategorieDto>("leistungskategorien")).Single(x => x.Bezeichnung == name);
+        Assert.Equal((2, Leistungsart.Produkt), (satz.ParentId, satz.Leistungsart));
+
+        var aendern = Oeffnen<LeistungKategorieDialog>(satz);
+        Assert.Empty(aendern.FindAll($"[name=parent] option[value='{satz.Id}']"));
+        await aendern.Find("[name=parent]").ChangeAsync("");
+        await aendern.Find("[name=leistungsart]").ChangeAsync("Dienstleistung");
+        await SpeichernAsync(aendern);
+        Assert.Equal(Leistungsart.Dienstleistung, (await ListeAsync<LeistungKategorieDto>("leistungskategorien")).Single(x => x.Id == satz.Id).Leistungsart);
+    }
+
+    [Fact]
+    public async Task Leistung_anlegen_filtern_aendern_und_Preisliste_waehlen()
+    {
+        var (name, fremd) = (Name("8AT16"), Name("Akku"));
+        var smt = await _client.AnlegenAsync("api/leistungskategorien", new LeistungKategorieEingabe(Name("SMT"), 1));
+        var liste = await _client.AnlegenAsync("api/stuecklisten", new StuecklisteEingabe(Name("SL")));
+        await _client.AnlegenAsync("api/leistungen", new LeistungEingabe(fremd, 2, 28));
+        var cut = Render<Leistungen>();
+        string[] Zeilen() => [.. cut.FindAll(".app-teile tbody tr").Select(z => z.Children[1].TextContent)];
+        cut.WaitForElement($"[name=kategorie-filter] option[value='{smt}']");
+
+        // Der Filter belegt die Kategorie vor und schließt Unterkategorien ein.
+        await cut.Find("[name=kategorie-filter]").ChangeAsync(smt.ToString());
+        await cut.Find("[data-aktion=neu]").ClickAsync();
+        Assert.Equal(smt.ToString(), cut.Find("[name=kategorie]").GetAttribute("value"));
+        await cut.Find("[name=bezeichnung]").ChangeAsync(name);
+        await cut.Find("[name=preis]").ChangeAsync("1195.5");
+        await cut.Find("[name=reihenfolge]").ChangeAsync("10");
+        await cut.Find("[name=reparaturtext]").ChangeAsync("Optokoppler getauscht");
+        await cut.Find("[name=stueckliste]").ChangeAsync(liste.ToString());
+        await cut.Find("[data-bereich=leistung]").SubmitAsync();
+        cut.WaitForAssertion(() => Assert.Contains(name, cut.Find(".app-detail h2").TextContent));
+        var satz = (await ListeAsync<LeistungDto>("leistungen")).Single(x => x.Bezeichnung == name);
+        Assert.Equal((smt, 1195.5m, 10, "Optokoppler getauscht", liste), (satz.KategorieId, satz.Preis, satz.Reihenfolge, satz.ReparaturText, satz.StuecklisteId));
+        Assert.Contains("1.195,50\u00A0€", cut.Find(".app-teile tbody").TextContent);
+        Assert.Contains(fremd, Zeilen());
+        await cut.Find("[name=kategorie-filter]").ChangeAsync("1");
+        Assert.Contains(name, Zeilen());
+        Assert.DoesNotContain(fremd, Zeilen());
+
+        await cut.Find("[data-aktion=preisliste]").ClickAsync();
+        Assert.Equal("druck/preisliste?kategorieId=1", cut.Find("[data-aktion=preisliste-oeffnen]").GetAttribute("href"));
+        await cut.Find("[name=preisliste-kategorie]").ChangeAsync("");
+        Assert.Equal("druck/preisliste", cut.Find("[data-aktion=preisliste-oeffnen]").GetAttribute("href"));
+        await cut.Find("dialog [data-aktion=abbrechen]").ClickAsync();
+        Assert.Empty(cut.FindAll("dialog"));
+
+        // Unpassende Felder bleiben sichtbar, bis sie geleert sind.
+        await cut.Find("[name=kategorie-filter]").ChangeAsync("");
+        await cut.Find("[name=kategorie]").ChangeAsync("3");
+        await cut.Find("[data-bereich=leistung]").SubmitAsync();
+        cut.WaitForAssertion(() => Assert.Contains("keinen Reparatur-Text", cut.Find("[role=alert]").TextContent));
+        await cut.Find("[name=reparaturtext]").ChangeAsync("");
+        await cut.Find("[name=stueckliste]").ChangeAsync("");
+        Assert.Empty(cut.FindAll("[name=reparaturtext], [name=stueckliste]"));
+        await cut.Find("[data-bereich=leistung]").SubmitAsync();
+        cut.WaitForAssertion(() => Assert.Contains("Gespeichert", cut.Find("[role=status]").TextContent));
+        Assert.Equal(3, (await ListeAsync<LeistungDto>("leistungen")).Single(x => x.Bezeichnung == name).KategorieId);
     }
 
     [Fact]

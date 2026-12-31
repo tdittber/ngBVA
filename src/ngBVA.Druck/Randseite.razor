@@ -1,0 +1,44 @@
+@* Kopf oder Fuß mit drei Textfeldern. Chromium übernimmt nur den Inhalt von body, Klassen dort gehen verloren. *@
+<!DOCTYPE html>
+<html lang="de">
+<head><meta charset="utf-8" /><style>@((MarkupString)Vorlagen.Css)</style></head>
+<body>
+@if (!Leer)
+{
+    <div class="rand">
+        <div class="@(Kopf ? "kopf" : "fuss")">
+            <div>@if (Logo is not null) { <img src="@Logo" alt="" /> }<p>@Feld(Links)</p></div>
+            <p class="mitte">@Feld(Mitte)</p>
+            <p class="rechts">@Feld(Rechts)</p>
+        </div>
+    </div>
+}
+</body>
+</html>
+
+@code {
+    [Parameter] public bool Kopf { get; set; }
+    /// <summary>Nichts ausgeben, weil der Kopf nur auf der ersten Seite steht.</summary>
+    [Parameter] public bool Leer { get; set; }
+    [Parameter] public string? Logo { get; set; }
+    /// <summary>Bereits ausgefüllt bis auf {Seite} und {Seiten}, die erst beim Umwandeln bekannt sind.</summary>
+    [Parameter] public string Links { get; set; } = "";
+    [Parameter] public string Mitte { get; set; } = "";
+    [Parameter] public string Rechts { get; set; } = "";
+
+    // Nur diese beiden Klassen füllt der Browser aus, der übrige Text wird maskiert.
+    private static RenderFragment Feld(string text) => b =>
+    {
+        foreach (var teil in System.Text.RegularExpressions.Regex.Split(text, @"(\{Seiten?\})"))
+        {
+            if (teil is "{Seite}" or "{Seiten}")
+            {
+                b.OpenElement(0, "span");
+                b.AddAttribute(1, "class", teil == "{Seite}" ? "pageNumber" : "totalPages");
+                b.CloseElement();
+            }
+            else
+                b.AddContent(2, teil);
+        }
+    };
+}

@@ -410,6 +410,24 @@ body {
     min-height: 150px;
 }
 
+.app-druckfelder {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.app-drucklogo {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.app-drucklogo > img {
+    max-width: 200px;
+    height: 48px;
+    object-fit: contain;
+}
+
 a.es-button {
     text-decoration: none;
 }
@@ -628,4 +646,22 @@ a.es-button {
     color: var(--es-primary);
     font-size: 15px;
     font-weight: 600;
+}
+
+.app-detail.app-leistung {
+    max-height: 62%;
+}
+
+.app-leistungsfelder {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+    align-items: start;
+    gap: 10px;
+}
+
+.app-leistungsaktion {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    gap: 14px;
 }

@@ -14,11 +14,33 @@ public class DokumentDienst(BvaDbContext db, DokumentAblage ablage)
         name = Pflichtfeld.Pruefen(name, "Name");
         if (!await db.Teile.AnyAsync(t => t.Id == teilId, ct))
             throw new RegelverletzungException($"Teil {teilId} ist nicht vorhanden.");
+        return await AnlegenAsync(DokumentKlasse.Teil, teilId, name, art, daten, DokumentGrenzen.MaxMegabyte, benutzer, ct);
+    }
+
+    /// <summary>Ersetzt das Logo eines Drucklayouts. False, wenn es das Layout nicht gibt.</summary>
+    public async Task<bool> LogoSetzenAsync(int layoutId, Stream daten, CancellationToken ct = default)
+    {
+        if (await db.Drucklayouts.Where(l => l.Id == layoutId).Select(l => l.Bezeichnung).SingleOrDefaultAsync(ct) is not { } bezeichnung)
+            return false;
+        // Erst das neue anlegen, damit bei einer abgelehnten Datei das bisherige bleibt.
+        var id = await AnlegenAsync(DokumentKlasse.Drucklayout, layoutId, $"Logo {bezeichnung}", DokumentArt.Bild, daten, DruckTexte.MaxLogoMegabyte, null, ct);
+        await LogosDeaktivierenAsync(layoutId, id, ct);
+        return true;
+    }
+
+    public async Task<bool> LogoEntfernenAsync(int layoutId, CancellationToken ct = default) => await LogosDeaktivierenAsync(layoutId, null, ct) > 0;
+
+    private Task<int> LogosDeaktivierenAsync(int layoutId, int? ausser, CancellationToken ct) => db.Dokumente.Aktive()
+        .Where(d => d.Id != ausser && d.Zuordnungen.Any(z => z.KlasseId == DokumentKlasse.Drucklayout && z.KlasseKey == layoutId))
+        .ExecuteUpdateAsync(s => s.SetProperty(d => d.AktivKz, false), ct);
+
+    private async Task<int> AnlegenAsync(DokumentKlasse klasse, int key, string name, DokumentArt art, Stream daten, int maxMegabyte, string? benutzer, CancellationToken ct)
+    {
         var istBild = art == DokumentArt.Bild;
         var dokArt = await db.DokumentArten.Aktive().Where(a => a.IstBild == istBild).OrderBy(a => a.Id).FirstOrDefaultAsync(ct)
             ?? throw new RegelverletzungException("Es gibt keine passende Dokumentart.");
 
-        var inhalt = await LesenAsync(daten, ct);
+        var inhalt = await LesenAsync(daten, maxMegabyte, ct);
         // Der Inhalt entscheidet, nicht die Dateiendung. So wird nie etwas anderes als Bild oder PDF ausgeliefert.
         var endung = Endung(inhalt);
         if (endung is null || (endung == ".pdf") == istBild)
@@ -32,7 +54,7 @@ public class DokumentDienst(BvaDbContext db, DokumentAblage ablage)
         try
         {
             var dokument = new DokDokument { ArtId = dokArt.Id, Bezeichnung = name, DokPfad = pfad, Zeitstempel = DateTime.UtcNow, Benutzer = benutzer };
-            dokument.Zuordnungen.Add(new DokDok2Tab { KlasseId = DokumentKlasse.Teil, KlasseKey = teilId });
+            dokument.Zuordnungen.Add(new DokDok2Tab { KlasseId = klasse, KlasseKey = key });
             db.Dokumente.Add(dokument);
             await db.SaveChangesAsync(ct);
             return dokument.Id;
@@ -66,14 +88,14 @@ public class DokumentDienst(BvaDbContext db, DokumentAblage ablage)
     public async Task<bool> DeaktivierenAsync(int id, CancellationToken ct = default) =>
         await db.Dokumente.Aktive().Where(d => d.Id == id).ExecuteUpdateAsync(s => s.SetProperty(d => d.AktivKz, false), ct) > 0;
 
-    private static async Task<byte[]> LesenAsync(Stream daten, CancellationToken ct)
+    private static async Task<byte[]> LesenAsync(Stream daten, int maxMegabyte, CancellationToken ct)
     {
         using var ziel = new MemoryStream();
         var puffer = new byte[81920];
         for (int n; (n = await daten.ReadAsync(puffer, ct)) > 0;)
         {
-            if (ziel.Length + n > DokumentGrenzen.MaxBytes)
-                throw new RegelverletzungException($"Die Datei ist größer als {DokumentGrenzen.MaxMegabyte} MB.");
+            if (ziel.Length + n > maxMegabyte * 1024 * 1024)
+                throw new RegelverletzungException($"Die Datei ist größer als {maxMegabyte} MB.");
             ziel.Write(puffer, 0, n);
         }
         return ziel.ToArray();

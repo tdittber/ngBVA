@@ -41,18 +41,32 @@ public class StuecklisteDienst(BvaDbContext db)
             .Where(p => p.StuecklisteId == stuecklisteId && (p.Variante == null || p.Variante == variante))
             .GroupBy(p => new { p.TeilId, p.Teil.Bezeichnung }).Select(g => new { g.Key.TeilId, g.Key.Bezeichnung, Menge = g.Sum(p => p.Menge) })
             .OrderBy(x => x.Bezeichnung).ToListAsync(ct);
-        var teilIds = bedarf.ConvertAll(x => x.TeilId);
-        var bestaende = (await db.Buchungen.Where(b => teilIds.Contains(b.TeilId))
-                .GroupBy(b => new { b.TeilId, b.LagerortId, b.Lagerort.Bezeichnung })
-                .Select(g => new { g.Key.TeilId, g.Key.LagerortId, g.Key.Bezeichnung, Menge = g.Sum(b => b.Buchungsart == Buchungsart.Zugang ? b.Menge : -b.Menge) })
-                .Where(x => x.Menge != 0).OrderBy(x => x.Bezeichnung).ToListAsync(ct))
-            .ToLookup(x => x.TeilId, x => new TeilBestandZeile(x.LagerortId, x.Bezeichnung, x.Menge));
+        var bestaende = await BestaendeAsync(bedarf.ConvertAll(x => x.TeilId), ct);
 
         return bedarf.ConvertAll(x =>
         {
             var (benoetigt, bestand) = (x.Menge * anzahl, bestaende[x.TeilId].Sum(b => b.Menge));
             return new Verfuegbarkeit(x.TeilId, x.Bezeichnung, benoetigt, bestand, Math.Max(0, benoetigt - bestand), Vorschlagen([.. bestaende[x.TeilId]], benoetigt));
         });
+    }
+
+    /// <summary>Bestand je Teil und Lagerort, nach Lagerort sortiert.</summary>
+    private async Task<ILookup<int, TeilBestandZeile>> BestaendeAsync(List<int> teilIds, CancellationToken ct) =>
+        (await db.Buchungen.Where(b => teilIds.Contains(b.TeilId))
+            .GroupBy(b => new { b.TeilId, b.LagerortId, b.Lagerort.Bezeichnung })
+            .Select(g => new { g.Key.TeilId, g.Key.LagerortId, g.Key.Bezeichnung, Menge = g.Sum(b => b.Buchungsart == Buchungsart.Zugang ? b.Menge : -b.Menge) })
+            .Where(x => x.Menge != 0).OrderBy(x => x.Bezeichnung).ToListAsync(ct))
+        .ToLookup(x => x.TeilId, x => new TeilBestandZeile(x.LagerortId, x.Bezeichnung, x.Menge));
+
+    /// <summary>Zuerst die immer benötigten Teile, dann nach Variante, darin nach Position.</summary>
+    public async Task<List<DruckPosition>> DruckpositionenAsync(int stuecklisteId, CancellationToken ct = default)
+    {
+        var positionen = await db.StuecklistePositionen.Where(p => p.StuecklisteId == stuecklisteId)
+            .OrderBy(p => p.Variante != null).ThenBy(p => p.Variante).ThenBy(p => p.Position).ThenBy(p => p.Teil.Bezeichnung).ThenBy(p => p.Id)
+            .Select(p => new { p.TeilId, p.Position, p.Teil.Bezeichnung, p.Teil.Beschreibung, p.Menge, p.Variante }).ToListAsync(ct);
+        var bestaende = await BestaendeAsync([.. positionen.Select(p => p.TeilId).Distinct()], ct);
+        return positionen.ConvertAll(p => new DruckPosition(p.Position, p.Bezeichnung, p.Beschreibung,
+            [.. bestaende[p.TeilId].OrderByDescending(b => b.Menge).Select(b => b.Lagerort)], p.Menge, p.Variante));
     }
 
     /// <summary>Der kleinste Bestand, der allein reicht, damit Reste zuerst verbraucht werden. Sonst mehrere ab dem größten, damit es wenige Lagerorte sind.</summary>

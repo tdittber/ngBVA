@@ -15,15 +15,41 @@ Die Software soll sich an den Masken der alten Version orientieren, um einen Ums
 
 **Ziel:**: Finden von Bauteilen für eine Reparatur und Bestandsführung. Prüfung, ob für einen Auftrag ausreichend Bauteile vorhanden sind. 
 ### Auftrag-Verwaltung
-Der Auftrags-Worklfow läuft folgendermaßen ab.
+Der betriebswirtschaftliche Ablauf eines Auftrages ist für alle Arten von Leistungen der gleiche.
 
-1. schriftlicher Auftrags-Eingang - Anlage Auftrag, Prüfung der Bauteil Verfügbarkeit. 
-2. zu reparierende Komponenten gehen ein - Abgleich, ob versendete Komponenten mit Auftrag übereinstimmen, je nach Kunde ist dann eine Klärung notwendig. Jede Komponente erhält über einen Label-Drucker eine eindeutige Kennung. Im Klartext ist Buchstabenkennung für Kunde, Buchstabenkennung für Typ und eine eindeutige Nummer. Im QR Code ist zusätzlich das Datum festgehalten.
+1.) (optional) Angebot Erstellung 
+2.) (optional) Auftrag Eingang 
+3.) Rechnung erstellen (optional Versand)
+4.) Zahlungseingang
+
+Es werden unterschiedliche Arten von Leistungen angeboten. Aktuell sind das Reparatur, Produkte wie Akkus und Dienstleistungen. Die Arten von Leistungen sollten in einer hierarchischen Baumstruktur strukturiert werden können. (z.B. Reparatur.SMT oder Produkt.Akku)
+
+Notwendige Stammdaten:
+
+aufKunde - enthält die Kundenstammdaten, dazu gehören Rechnungs- und Lieferanschrift, Verfahren der Rechnungserstellung, Lieferanten-Nr.,  Umsatzsteuerident und eine Kundenname
+aufLeistung - enthält Name und Art der Leistung, einen Rechnungs- und Lieferschein-Text. Bei einer Reparatur gibt es auch einen Reparatur-Text. Bei einer Reparatur- bzw. Produkt kann eine Stückliste hinterlegt werden.
+aufLeistungKategorie - dies dient zur Strukturierung der Leistungen in einer Baumstruktur. An der LeistungsKategorie wird konfiguriert, ob es eine Reparatur, Produkt oder Dienstleistung handelt.
+
+**Ziel** : Erstellung eines Angebotes, einer Rechnung, eines Lieferscheines und den Etiketten für den Versand. Exportierung einer Preisliste für die Web-Site.
+
+Der Auftrags-Worklfow für eine Reparatur läuft wie folgt ab:
+
+1. (optional) schriftlicher Auftrags-Eingang - Anlage Auftrag, Prüfung der Bauteil Verfügbarkeit. 
+2. zu reparierende Komponenten gehen ein - Abgleich, ob versendete Komponenten mit Auftrag übereinstimmen (wenn vorhanden). Jede Komponente erhält über einen Label-Drucker eine eindeutige Kennung. Im Klartext ist Buchstabenkennung für Kunde, Buchstabenkennung für Typ und eine eindeutige Nummer. Im QR Code ist zusätzlich das Datum festgehalten. Eine Karte, die bereits von uns repariert wurde, enthält bereits eine Code und muss gepürft werden, ob Garantie-Leistung
 3. (optional) bei manchen Teilen wird zunächst eine Eingangsprüfung vorgenommen, dies ist nicht bei allen Teilen notwendig. Bei Rückläufern, also Teile die innerhalb einer gewissen Zeit zurückkommen, ist diese Prüfung immer notwendig.
 4.) Reparatur der Komponenten (erste Iteration erstmal Pflicht-Bauteile tauschen)
 5.) Prüfung im Testfeld nach Vorgabe (falls es noch nicht funktioniert - ggf. mit KI Unterstützung bereits durchgeführte Reparatur Lebensläufe auf ähnliche Fehler und ggf. Lösung vorschlagen)
 
+Notwendige Stammdaten:
+
+Stückliste pro Leistung/Komponente
+Prüfungplanung pro Komponente
+
 **Ziel**: Workflow-geführter Reparatur-Prozess, mit Dokumentation des Vorgangs, ggf. Information von Kunden über Fortschritt, Fehlerbehebungs-Vorschlag mit KI aus bereits durchgeführten Reparaturen.
+
+
+### Druckbare Dokumente
+Dokumente wie die Stückliste werden als PDF erzeugt. Kopf und Fuß sind über Drucklayouts konfigurierbar.
 
 ### Dokumentenverwaltung
 Es können Dokumente an unterschiedliche Entiäten angehängt werden, z.B. ein Datenblatt für ein Tei oder ein Screenshot für ein Reparatur-Lebenslauf oder eine Arbeitsanweisung bei einem Prüfschritt.
@@ -67,7 +93,8 @@ Ausnahmen und Regeln:
 | **teiLieferantTeil** | Ja | Angebot eines Lieferanten für ein Teil | Artikelnummer, Einzelpreis | gehört zu einem Lieferanten und einem Teil |
 | **dokArt** | Ja | Art eines Dokuments, z.B. Datenblatt oder Bild | Bezeichnung, IstBild, AktivKz |  |
 | **dokDokument** | Ja | Bild oder PDF-Dokument in der Dokumentenablage | Bezeichnung, DokPfad, Zeitstempel, Benutzer, AktivKz | hat eine dokArt |
-| **dokDok2Tab** | Ja | Zuordnung eines Dokuments zu einem Datensatz einer beliebigen Tabelle | KlasseId (Tabelle, 0 = teiTeil), KlasseKey (Id des Datensatzes) | gehört zu einem dokDokument |
+| **dokDok2Tab** | Ja | Zuordnung eines Dokuments zu einem Datensatz einer beliebigen Tabelle | KlasseId (Tabelle, 0 = teiTeil, 1 = drkLayout), KlasseKey (Id des Datensatzes) | gehört zu einem dokDokument |
+| **drkLayout** | Ja | Kopf und Fuß gedruckter Dokumente, z.B. mit Logo und Seitenzahl | Bezeichnung (eindeutig), Dokument (leer = Standard für alle, sonst eindeutig), je drei Textfelder für Kopf und Fuß, KopfErsteSeiteKz (Kopf als Briefkopf nur auf der ersten Seite), AktivKz | Logo über dokDok2Tab |
 
 ### ERD Teile-Verwaltung
 
@@ -96,6 +123,7 @@ erDiagram
     dokArt ||--o{ dokDokument : "ist Art von"
     dokDokument ||--o{ dokDok2Tab : "wird zugeordnet"
     teiTeil |o--o{ dokDok2Tab : "hat (KlasseId 0)"
+    drkLayout |o--o{ dokDok2Tab : "hat als Logo (KlasseId 1)"
 
     teiTeil {
         int Id PK
@@ -218,9 +246,262 @@ erDiagram
         bool IstBild
         bool AktivKz
     }
+    drkLayout {
+        int Id PK
+        string Bezeichnung
+        int Dokument "optional, leer = Standard, 1 = Stückliste, 2 = Preisliste"
+        bool KopfErsteSeiteKz "Kopf nur auf der ersten Seite"
+        string KopfLinks "optional, ebenso KopfMitte und KopfRechts"
+        string FussLinks "optional, ebenso FussMitte und FussRechts"
+        bool AktivKz
+    }
     dokDok2Tab {
         int DokumentId PK, FK
-        int KlasseId PK "Tabelle, 0 = teiTeil"
+        int KlasseId PK "Tabelle, 0 = teiTeil, 1 = drkLayout"
         int KlasseKey PK "Id des Datensatzes"
+    }
+```
+
+### Entitäten Auftrags-Verwaltung
+
+Der Auftrag ist die Klammer für jeden Vorgang, unabhängig von der Leistungsart. Er wird auch angelegt, wenn kein schriftlicher Auftrag vorliegt, z.B. beim Angebot oder beim Eingang einer Komponente. Ein Auftrag besteht aus Positionen, jede Position verweist auf eine Leistung. Angebot, Lieferschein und Rechnung sind Belege zum Auftrag.
+
+Zu einer Reparatur-Position gehören die einzelnen Komponenten, die der Kunde einschickt. Eine Komponente ist das Gerät selbst und behält ihre Kennung dauerhaft. Jeder Durchlauf durch die Werkstatt ist eine eigene Reparatur mit ihren Schritten. Daraus entsteht der Reparatur-Lebenslauf der Komponente.
+
+Regeln:
+
+- Für Stammdaten gilt das AktivKz wie in der Teile-Verwaltung. Abhängige Entitäten (aufAuftragPos, aufBelegPos, aufPruefergebnis) haben kein AktivKz.
+- Die Bezeichnungen von aufLeistung und aufKomponenteTyp sowie die Kürzel von Kunde und Komponenten-Typ sind eindeutig. Der Name eines Kunden ist innerhalb des übergeordneten Kunden eindeutig. Die Bezeichnung einer aufLeistungKategorie ist innerhalb der übergeordneten Kategorie eindeutig.
+- Die Leistungsart ist fest vorgegeben: Reparatur, Produkt oder Dienstleistung. Sie wird an der obersten Leistungs-Kategorie festgelegt, untergeordnete Kategorien erben sie (z.B. Reparatur.SMT oder Produkt.Akku).
+- Eine Stückliste gibt es bei Reparatur und Produkt, Komponenten-Typ und Reparatur-Text nur bei Reparatur.
+- Beim Erstellen der Preisliste wird eine Leistungs-Kategorie ausgewählt. Auf der Preisliste stehen alle aktiven Leistungen dieser Kategorie und ihrer Unterkategorien. Die Spalte Art ist die Bezeichnung der Kategorie.
+- Kunden bilden eine Hierarchie, z.B. für mehrere Standorte mit unterschiedlichen Ansprechpartnern. Dem Namen eines untergeordneten Kunden wird der Name des übergeordneten Kunden vorangestellt. Gespeichert wird nur der eigene Teil des Namens.
+- Ein untergeordneter Kunde übernimmt zunächst alle Attribute des übergeordneten Kunden, außer Name und AktivKz. Soll ein Attribut abweichen, wird das in der Oberfläche je Attribut über eine Checkbox gewählt. Ein leeres Attribut in der Datenbank bedeutet, dass der Wert vom übergeordneten Kunden übernommen wird. Änderungen am übergeordneten Kunden wirken dadurch auch auf die untergeordneten.
+- Beim obersten Kunden bedeutet ein leeres Attribut, dass es keine Angabe gibt. Kürzel und Rechnungsverfahren sind dort Pflicht. Ergibt sich auch über die Hierarchie keine Lieferanschrift, gilt die Rechnungsanschrift.
+- Der Preis wird beim Anlegen einer Auftrags-Position aus der Leistung übernommen und kann dort geändert werden. Spätere Preisänderungen an der Leistung wirken nicht auf bestehende Aufträge.
+- Die Prüfung der Bauteil-Verfügbarkeit vergleicht den Bestand mit dem Bedarf aus Menge der Position und Stückliste der Leistung. Es zählen die immer benötigten Teile (Stücklisten-Position ohne Variante). Es wird nichts reserviert.
+- Die Kennung einer Komponente setzt sich aus Kürzel des Kunden, Kürzel des Typs und einer eindeutigen Nummer zusammen. Sie wird beim ersten Eingang vergeben und danach nicht mehr geändert. Der QR-Code enthält zusätzlich das Datum. Hat eine Komponente bereits eine Kennung von uns, wird sie darüber gefunden und erhält kein neues Etikett.
+- Passt eine eingegangene Komponente zu keiner Auftrags-Position, bleibt die Position an der Reparatur zunächst leer. Ist eine Rückfrage beim Kunden notwendig, erhält die Reparatur den Status "in Klärung".
+- Die Garantie auf eine Reparatur beträgt ein halbes Jahr ab Abschluss der Reparatur. Die Frist ist eine Einstellung und gilt für alle Kunden.
+- Kommt eine Komponente innerhalb der Garantiefrist zurück, ist die Reparatur ein Rückläufer. Die Eingangsprüfung ist dann immer notwendig, sonst nur, wenn es der Komponenten-Typ vorgibt.
+- Bei einem Rückläufer wird geprüft und festgehalten, ob es eine Garantie-Leistung ist (offen, ja, nein). Eine Garantie-Leistung wird nicht berechnet.
+- Nach nicht bestandener Prüfung im Testfeld folgt ein weiterer Reparatur-Schritt. Die Anzahl der Durchgänge ist nicht begrenzt.
+- Schritte einer Reparatur können nicht gelöscht werden, sie bilden den Lebenslauf.
+- Der Reparatur-Text der Leistung beschreibt allgemein, was bei der Reparatur gemacht wird, und erscheint als Beschreibung auf der Preisliste. Was an einer einzelnen Komponente tatsächlich gemacht wurde, ergibt sich aus den Schritten der Reparatur.
+- Verbrauchte Bauteile werden als Abgang in teiBuchung gebucht. teiBuchung erhält dafür einen optionalen Verweis auf aufReparaturSchritt.
+- Dokumente werden über dokDok2Tab angehängt. Neue KlasseId: 2 = aufAuftrag (z.B. schriftlicher Auftrag), 3 = aufReparaturSchritt (z.B. Screenshot), 4 = aufPruefschritt (z.B. Arbeitsanweisung), 5 = aufBeleg (ausgestelltes PDF).
+- Belege übernehmen Anschrift, Texte und Preise als Kopie. Ein ausgestellter Beleg wird nicht mehr geändert, eine Rechnung wird über eine Stornorechnung korrigiert. Teillieferungen und Teilrechnungen sind möglich.
+- Belegnummern sind je Belegart eindeutig. Eigene Rechnungen und Stornorechnungen werden fortlaufend nummeriert.
+- Rechnungen können in ngBVA oder in Lexware erstellt werden. Bei einer Rechnung aus Lexware wird nur ein Beleg mit ExternKz, Nummer und Datum ohne Positionen erfasst, dies ist optional. Der Zahlungseingang wird dann in Lexware geführt. Ein Auftrag kann auch ohne Rechnung in ngBVA abgeschlossen werden.
+- Verfahren der Rechnungserstellung sind Papier und E-Mail. Die E-Rechnung ist für später vorgesehen und kommt dann als weiteres Verfahren hinzu.
+- Versandetiketten werden aus Lieferschein und Lieferanschrift erzeugt und nicht gespeichert.
+
+| Entität | Stammdaten | Beschreibung | Wichtige Attribute | Beziehungen |
+|---|:---:|---|---|---|
+| **aufKunde** | Ja | Auftraggeber oder Standort eines Auftraggebers | Name, Kürzel (für die Kennung), Ansprechpartner, Rechnungsanschrift, Lieferanschrift, Rechnungsverfahren (Papier, E-Mail), E-Mail für Rechnungen, USt-Id, Lieferanten-Nr. (unsere Nummer beim Kunden), Anmerkung, AktivKz | hat optional einen übergeordneten Kunden und übernimmt dessen Attribute, wenn sie leer sind; hat Aufträge und Komponenten |
+| **aufLeistungKategorie** | Ja | Hierarchische Gruppierung der Leistungen, z.B. Reparatur → SMT oder Produkt → Akku | Bezeichnung, Leistungsart (Reparatur, Produkt, Dienstleistung; nur oberste Ebene), AktivKz | hat optional eine übergeordnete Leistungs-Kategorie; enthält Leistungen |
+| **aufLeistung** | Ja | Angebotene Leistung mit Preis, Grundlage der Preisliste | Bezeichnung, Rechnungstext, Lieferscheintext, Reparatur-Text (Beschreibung auf der Preisliste), Preis (netto), Reihenfolge, AktivKz | gehört zu einer aufLeistungKategorie; optional ein aufKomponenteTyp und eine teiStueckliste |
+| **aufKomponenteTyp** | Ja | Typ der zu reparierenden Komponenten, z.B. 8AT16 Karte | Bezeichnung, Kürzel (für die Kennung), EingangspruefungKz, AktivKz | hat Prüfschritte |
+| **aufPruefschritt** | Ja | Prüfvorgabe für einen Komponenten-Typ, z.B. Spannung messen | Prüfungsart (Eingangsprüfung, Testfeld), Reihenfolge, Bezeichnung, Vorgabe (Sollwert), AktivKz | gehört zu einem aufKomponenteTyp; Arbeitsanweisung über dokDok2Tab |
+| **aufAuftrag** | Nein | Vorgang eines Kunden, vom Angebot oder Auftragseingang bis zum Abschluss | Nummer (eindeutig), Anlagedatum, Auftragseingang, Auftragsnummer des Kunden, Status, Bemerkung | gehört zu einem aufKunde; hat Auftrags-Positionen und Belege |
+| **aufAuftragPos** | Nein | Angebotene oder beauftragte Leistung innerhalb eines Auftrags | Reihenfolge, Menge, Preis, Position des Kunden, ErledigtKz | gehört zu einem aufAuftrag und einer aufLeistung |
+| **aufBeleg** | Nein | Angebot, Lieferschein, Rechnung oder Stornorechnung zu einem Auftrag | Belegart, Nummer, Datum, Status, Anschrift (Kopie), Steuersatz, Leistungsdatum, GueltigBis (Angebot), FaelligAm (Rechnung), ExternKz (in Lexware erstellt) | gehört zu einem aufAuftrag; Stornorechnung verweist auf die Rechnung; PDF über dokDok2Tab |
+| **aufBelegPos** | Nein | Position eines Belegs | Reihenfolge, Menge, Text (Kopie), Preis (Kopie, nicht beim Lieferschein) | gehört zu einem aufBeleg; optional eine aufAuftragPos |
+| **aufZahlung** | Nein | Zahlungseingang zu einer eigenen Rechnung | Datum, Betrag, Bemerkung | gehört zu einem aufBeleg |
+| **aufKomponente** | Nein | Einzelnes Gerät eines Kunden mit eindeutiger Kennung | Kennung (eindeutig), Seriennummer, ErfasstAm | gehört zu einem aufKunde und einem aufKomponenteTyp |
+| **aufReparatur** | Nein | Ein Durchlauf einer Komponente vom Eingang bis zum Abschluss | Eingang, Status, RuecklaeuferKz, Garantie (offen, ja, nein), Fehlerbeschreibung des Kunden, Abschluss | gehört zu einer aufKomponente; optional eine aufAuftragPos |
+| **aufReparaturSchritt** | Nein | Eintrag im Reparatur-Lebenslauf | Schrittart (Klärung, Eingangsprüfung, Reparatur, Testfeld), Zeitpunkt, Benutzer, Fehlerbild, Beschreibung, BestandenKz (nur bei Prüfungen) | gehört zu einer aufReparatur; hat Prüfergebnisse und Buchungen der verbrauchten Bauteile |
+| **aufPruefergebnis** | Nein | Ergebnis eines Prüfschritts, Grundlage für das Prüfprotokoll | Messwert, BestandenKz, Bemerkung | gehört zu einem aufReparaturSchritt und einem aufPruefschritt (Kombination eindeutig) |
+
+Status:
+
+| Entität | Status |
+|---|---|
+| **aufAuftrag** | angeboten, angelegt, in Arbeit, abgeschlossen, storniert |
+| **aufBeleg** | Entwurf, ausgestellt, storniert |
+| **aufReparatur** | eingegangen, in Klärung, Eingangsprüfung, in Reparatur, im Testfeld, fertig, nicht reparierbar |
+
+### ERD Auftrags-Verwaltung
+
+Aus der Teile-Verwaltung sind nur die Entitäten mit Bezug zur Auftrags-Verwaltung dargestellt.
+
+```mermaid
+erDiagram
+    aufKunde |o--o{ aufKunde : "ist übergeordnet"
+    aufKunde ||--o{ aufAuftrag : "erteilt"
+    aufKunde ||--o{ aufKomponente : "besitzt"
+    aufLeistungKategorie |o--o{ aufLeistungKategorie : "ist übergeordnet"
+    aufLeistungKategorie ||--o{ aufLeistung : "enthält"
+    aufKomponenteTyp |o--o{ aufLeistung : "wird repariert durch"
+    teiStueckliste |o--o{ aufLeistung : "ist Bedarf für"
+    aufKomponenteTyp ||--o{ aufPruefschritt : "wird geprüft nach"
+    aufKomponenteTyp ||--o{ aufKomponente : "ist Typ von"
+    aufAuftrag ||--o{ aufAuftragPos : "hat"
+    aufLeistung ||--o{ aufAuftragPos : "wird beauftragt in"
+    aufAuftrag ||--o{ aufBeleg : "hat"
+    aufBeleg ||--o{ aufBelegPos : "hat"
+    aufBeleg |o--o{ aufBeleg : "wird storniert durch"
+    aufAuftragPos |o--o{ aufBelegPos : "erscheint in"
+    aufBeleg ||--o{ aufZahlung : "wird bezahlt durch"
+    aufAuftragPos |o--o{ aufReparatur : "wird erfüllt durch"
+    aufKomponente ||--o{ aufReparatur : "durchläuft"
+    aufReparatur ||--o{ aufReparaturSchritt : "hat"
+    aufReparaturSchritt ||--o{ aufPruefergebnis : "hat"
+    aufPruefschritt ||--o{ aufPruefergebnis : "wird bewertet in"
+    aufReparaturSchritt |o--o{ teiBuchung : "verbraucht"
+    aufAuftrag |o--o{ dokDok2Tab : "hat (KlasseId 2)"
+    aufReparaturSchritt |o--o{ dokDok2Tab : "hat (KlasseId 3)"
+    aufPruefschritt |o--o{ dokDok2Tab : "hat (KlasseId 4)"
+    aufBeleg |o--o{ dokDok2Tab : "hat (KlasseId 5)"
+
+    aufKunde {
+        int Id PK
+        int ParentId FK "optional, übergeordneter Kunde"
+        string Name "ohne den Namen des übergeordneten Kunden"
+        string Kuerzel "Buchstabenkennung, leer = übernommen"
+        string Ansprechpartner "leer = übernommen"
+        string Rechnungsanschrift "leer = übernommen"
+        string Lieferanschrift "leer = übernommen"
+        string UstId "leer = übernommen"
+        string LieferantenNr "leer = übernommen, unsere Nummer beim Kunden"
+        int Rechnungsverfahren "leer = übernommen, Papier oder E-Mail"
+        string RechnungEmail "leer = übernommen"
+        string Anmerkung "leer = übernommen"
+        bool AktivKz
+    }
+    aufLeistungKategorie {
+        int Id PK
+        int ParentId FK "optional, übergeordnete Kategorie"
+        string Bezeichnung
+        int Leistungsart "Reparatur, Produkt oder Dienstleistung, nur oberste Ebene"
+        bool AktivKz
+    }
+    aufLeistung {
+        int Id PK
+        int KategorieId FK
+        int KomponenteTypId FK "optional, nur Reparatur"
+        int StuecklisteId FK "optional, nur Reparatur und Produkt"
+        string Bezeichnung
+        string Rechnungstext "optional, leer = Bezeichnung"
+        string Lieferscheintext "optional, leer = Bezeichnung"
+        string ReparaturText "optional, nur Reparatur, Beschreibung auf der Preisliste"
+        decimal Preis "netto"
+        int Reihenfolge "optional, Sortierung auf der Preisliste, leer = am Ende"
+        bool AktivKz
+    }
+    aufKomponenteTyp {
+        int Id PK
+        string Bezeichnung
+        string Kuerzel "Buchstabenkennung"
+        bool EingangspruefungKz "Eingangsprüfung immer notwendig"
+        bool AktivKz
+    }
+    aufPruefschritt {
+        int Id PK
+        int KomponenteTypId FK
+        int Pruefungsart "Eingangsprüfung oder Testfeld"
+        int Reihenfolge
+        string Bezeichnung
+        string Vorgabe "optional, Sollwert"
+        bool AktivKz
+    }
+    aufAuftrag {
+        int Id PK
+        int KundeId FK
+        int Nummer
+        date Anlagedatum
+        date Auftragseingang "optional"
+        string KundenAuftragNr "optional"
+        int Status
+        string Bemerkung "optional"
+    }
+    aufAuftragPos {
+        int Id PK
+        int AuftragId FK
+        int LeistungId FK
+        int Reihenfolge
+        decimal Menge
+        decimal Preis "aus der Leistung übernommen"
+        string KundenPosition "optional"
+        bool ErledigtKz
+    }
+    aufBeleg {
+        int Id PK
+        int AuftragId FK
+        int BezugBelegId FK "optional, stornierte Rechnung"
+        int Belegart "Angebot, Lieferschein, Rechnung oder Stornorechnung"
+        string Nummer "eindeutig je Belegart"
+        date Datum
+        int Status
+        string Anschrift "Kopie, leer bei ExternKz"
+        decimal Steuersatz "optional, Prozent"
+        date Leistungsdatum "optional"
+        date GueltigBis "optional, nur Angebot"
+        date FaelligAm "optional, nur Rechnung"
+        bool ExternKz "Rechnung in Lexware erstellt"
+    }
+    aufBelegPos {
+        int Id PK
+        int BelegId FK
+        int AuftragPosId FK "optional"
+        int Reihenfolge
+        decimal Menge
+        string Text "Kopie"
+        decimal Preis "Kopie, leer beim Lieferschein"
+    }
+    aufZahlung {
+        int Id PK
+        int BelegId FK
+        date Datum
+        decimal Betrag
+        string Bemerkung "optional"
+    }
+    aufKomponente {
+        int Id PK
+        int KundeId FK
+        int TypId FK
+        string Kennung "Kunde, Typ und eindeutige Nummer"
+        string Seriennummer "optional"
+        datetime ErfasstAm
+    }
+    aufReparatur {
+        int Id PK
+        int KomponenteId FK
+        int AuftragPosId FK "optional, leer bis zur Klärung"
+        datetime Eingang
+        int Status
+        bool RuecklaeuferKz "innerhalb der Garantiefrist zurück"
+        int Garantie "optional, nur Rückläufer: offen, ja oder nein"
+        string Fehlerbeschreibung "optional, Angabe des Kunden"
+        datetime Abschluss "optional"
+    }
+    aufReparaturSchritt {
+        int Id PK
+        int ReparaturId FK
+        int Schrittart "Klärung, Eingangsprüfung, Reparatur oder Testfeld"
+        datetime Zeitpunkt
+        string Benutzer
+        string Fehlerbild "optional"
+        string Beschreibung "optional"
+        bool BestandenKz "optional, nur bei Prüfungen"
+    }
+    aufPruefergebnis {
+        int SchrittId PK, FK
+        int PruefschrittId PK, FK
+        string Messwert "optional"
+        bool BestandenKz
+        string Bemerkung "optional"
+    }
+    teiStueckliste {
+        int Id PK
+    }
+    teiBuchung {
+        int Id PK
+        int ReparaturSchrittId FK "neu, optional"
+    }
+    dokDok2Tab {
+        int DokumentId PK, FK
+        int KlasseId PK
+        int KlasseKey PK
     }
 ```

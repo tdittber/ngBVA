@@ -26,6 +26,7 @@ services:
       dockerfile: src/ngBVA.Service/Dockerfile
     environment:
       ConnectionStrings__Ngbva: Host=db;Database=ngbva;Username=ngbva;Password=${NGBVA_DB_KENNWORT:-ngbva_dev}
+      Druck__Url: http://druck:3000/
     ports:
       - "127.0.0.1:8085:8080"
     volumes:
@@ -33,6 +34,10 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  # Wandelt HTML in PDF um. Nur für den Service erreichbar. Fällt er aus, läuft alles außer dem Drucken weiter.
+  druck:
+    image: gotenberg/gotenberg:9.19.1
 
   web:
     build:
