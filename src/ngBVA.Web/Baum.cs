@@ -23,6 +23,19 @@ public static class Baum
         }
     }
 
+    /// <summary>Der Satz selbst und alle darunter.</summary>
+    public static HashSet<int> MitUntergeordneten<T>(IReadOnlyCollection<T> saetze, Func<T, int> id, Func<T, int?> parentId, int start)
+    {
+        var kinder = saetze.ToLookup(parentId, id);
+        var ergebnis = new HashSet<int>();
+        var offen = new Stack<int>([start]);
+        while (offen.TryPop(out var naechste))
+            if (ergebnis.Add(naechste))
+                foreach (var kind in kinder[naechste])
+                    offen.Push(kind);
+        return ergebnis;
+    }
+
     /// <summary>Für Auswahllisten, in denen normale Leerzeichen verschwinden.</summary>
     public static string Einruecken(string text, int tiefe) => new string('\u00A0', tiefe * 4) + text;
 }

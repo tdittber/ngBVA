@@ -15,13 +15,15 @@
     <script>
         window.esDialogOeffnen = dialog => dialog.showModal();
         window.esInSicht = element => element?.scrollIntoView({ block: 'nearest' });
-        // Die Spaltenauswahl liegt über der Seite, damit der Tabellenrahmen sie nicht abschneidet. Rechtsbündig unter ihren Knopf setzen.
+        // Spaltenauswahl und Menü liegen über der Seite, damit kein Rahmen sie abschneidet. Rechtsbündig unter ihren Knopf setzen.
         document.addEventListener('beforetoggle', e => {
-            if (e.newState !== 'open' || !e.target.matches('.app-spaltenwahl')) return;
+            if (e.newState !== 'open' || !e.target.matches('.app-aufklappen')) return;
             const knopf = document.querySelector(`[popovertarget="${e.target.id}"]`).getBoundingClientRect();
             e.target.style.top = `${knopf.bottom + 6}px`;
             e.target.style.right = `${document.documentElement.clientWidth - knopf.right}px`;
         }, true);
+        // Nach einer Auswahl schließt sich das Menü.
+        document.addEventListener('click', e => e.target.closest('.app-menue :is(button, a)')?.closest('.app-menue').hidePopover());
     </script>
     <script src="@Assets["_framework/blazor.web.js"]"></script>
 </body>

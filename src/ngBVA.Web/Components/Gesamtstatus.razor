@@ -1,0 +1,11 @@
+@* Farbiger Kreis mit Kurztext. Der Text steht dabei, weil sich Rot und Grün nicht für jeden unterscheiden. *@
+
+<span class="app-gesamtstatus @Farbe" title="Gesamtstatus: @Erklaerung">@LebenslaufRegeln.Text(Status)</span>
+
+@code {
+    /// <summary>Ohne Angabe ist der Zustand nicht definiert.</summary>
+    [Parameter, EditorRequired] public Pruefstatus? Status { get; set; }
+
+    private string Farbe => Status switch { Pruefstatus.Io => "app-io", Pruefstatus.Nio => "app-nio", _ => "app-nd" };
+    private string Erklaerung => Status switch { Pruefstatus.Io => "in Ordnung", Pruefstatus.Nio => "nicht in Ordnung", _ => "nicht definiert" };
+}

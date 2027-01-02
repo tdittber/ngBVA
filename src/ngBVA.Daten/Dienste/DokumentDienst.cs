@@ -6,7 +6,7 @@ namespace ngBVA.Daten.Dienste;
 /// <summary>Ordner, in dem die Dateien liegen. Die Datenbank kennt nur die relativen Pfade.</summary>
 public record DokumentAblage(string Ordner);
 
-public class DokumentDienst(BvaDbContext db, DokumentAblage ablage)
+public class DokumentDienst(BvaDbContext db, DokumentAblage ablage, PruefplanDienst pruefplaene)
 {
     /// <summary>Legt Datei und Dokument an und ordnet es dem Teil zu. Liefert die Id des Dokuments.</summary>
     public async Task<int> AnlegenAsync(int teilId, string name, DokumentArt art, Stream daten, string? benutzer = null, CancellationToken ct = default)
@@ -15,6 +15,38 @@ public class DokumentDienst(BvaDbContext db, DokumentAblage ablage)
         if (!await db.Teile.AnyAsync(t => t.Id == teilId, ct))
             throw new RegelverletzungException($"Teil {teilId} ist nicht vorhanden.");
         return await AnlegenAsync(DokumentKlasse.Teil, teilId, name, art, daten, DokumentGrenzen.MaxMegabyte, benutzer, ct);
+    }
+
+    /// <summary>Legt Datei und Dokument an und ordnet es dem Auftrag zu. Liefert die Id des Dokuments.</summary>
+    public async Task<int> FuerAuftragAnlegenAsync(int auftragId, string name, DokumentArt art, Stream daten, string? benutzer = null, CancellationToken ct = default)
+    {
+        name = Pflichtfeld.Pruefen(name, "Name");
+        if (!await db.Auftraege.AnyAsync(a => a.Id == auftragId, ct))
+            throw new RegelverletzungException("Der Auftrag ist nicht vorhanden.");
+        return await AnlegenAsync(DokumentKlasse.Auftrag, auftragId, name, art, daten, DokumentGrenzen.MaxMegabyte, benutzer, ct);
+    }
+
+    /// <summary>Ordnet das Dokument dem Vorgang eines Lebenslaufs zu. Null, wenn es ihn dort nicht gibt.</summary>
+    public async Task<int?> FuerVorgangAnlegenAsync(int komponenteId, int vorgangId, string name, DokumentArt art, Stream daten, string? benutzer = null, CancellationToken ct = default)
+    {
+        name = Pflichtfeld.Pruefen(name, "Name");
+        return await db.Vorgaenge.AnyAsync(v => v.Id == vorgangId && v.KomponenteId == komponenteId, ct)
+            ? await AnlegenAsync(DokumentKlasse.Vorgang, vorgangId, name, art, daten, DokumentGrenzen.MaxMegabyte, benutzer, ct) : null;
+    }
+
+    /// <summary>Ordnet das Dokument dem Prüfplan einer Leistung oder einem seiner Schritte zu. Null, wenn es ihn noch nicht gibt.</summary>
+    public async Task<int?> FuerPruefplanAnlegenAsync(int leistungId, int? schrittId, string name, DokumentArt art, Stream daten, string? benutzer = null, CancellationToken ct = default)
+    {
+        name = Pflichtfeld.Pruefen(name, "Name");
+        if (await pruefplaene.DokumentZielAsync(leistungId, schrittId, ct) is not { } ziel)
+            return null;
+        benutzer = Pflichtfeld.Pruefen(benutzer, "Benutzer");
+        await using var transaktion = await db.Database.BeginTransactionAsync(ct);
+        return await AnlegenAsync(schrittId is null ? DokumentKlasse.Pruefplan : DokumentKlasse.Pruefschritt, ziel, name, art, daten, DokumentGrenzen.MaxMegabyte, benutzer, ct, async id =>
+        {
+            await pruefplaene.DokumentGeaendertAsync(id, benutzer, ct);
+            await transaktion.CommitAsync(ct);
+        });
     }
 
     /// <summary>Ersetzt das Logo eines Drucklayouts. False, wenn es das Layout nicht gibt.</summary>
@@ -34,7 +66,8 @@ public class DokumentDienst(BvaDbContext db, DokumentAblage ablage)
         .Where(d => d.Id != ausser && d.Zuordnungen.Any(z => z.KlasseId == DokumentKlasse.Drucklayout && z.KlasseKey == layoutId))
         .ExecuteUpdateAsync(s => s.SetProperty(d => d.AktivKz, false), ct);
 
-    private async Task<int> AnlegenAsync(DokumentKlasse klasse, int key, string name, DokumentArt art, Stream daten, int maxMegabyte, string? benutzer, CancellationToken ct)
+    /// <summary>Scheitert das Speichern oder der Abschluss, wird die Datei wieder gelöscht.</summary>
+    private async Task<int> AnlegenAsync(DokumentKlasse klasse, int key, string name, DokumentArt art, Stream daten, int maxMegabyte, string? benutzer, CancellationToken ct, Func<int, Task>? abschluss = null)
     {
         var istBild = art == DokumentArt.Bild;
         var dokArt = await db.DokumentArten.Aktive().Where(a => a.IstBild == istBild).OrderBy(a => a.Id).FirstOrDefaultAsync(ct)
@@ -57,6 +90,8 @@ public class DokumentDienst(BvaDbContext db, DokumentAblage ablage)
             dokument.Zuordnungen.Add(new DokDok2Tab { KlasseId = klasse, KlasseKey = key });
             db.Dokumente.Add(dokument);
             await db.SaveChangesAsync(ct);
+            if (abschluss is not null)
+                await abschluss(dokument.Id);
             return dokument.Id;
         }
         catch
@@ -78,15 +113,26 @@ public class DokumentDienst(BvaDbContext db, DokumentAblage ablage)
         return typ is not null && File.Exists(datei) ? (datei, typ, dokument.Bezeichnung + endung) : null;
     }
 
-    public async Task<bool> UmbenennenAsync(int id, string name, CancellationToken ct = default)
+    /// <summary>Der Benutzer ist nur bei Dokumenten eines Prüfplans nötig, ebenso beim Deaktivieren.</summary>
+    public async Task<bool> UmbenennenAsync(int id, string name, string? benutzer = null, CancellationToken ct = default)
     {
         name = Pflichtfeld.Pruefen(name, "Name");
-        return await db.Dokumente.Aktive().Where(d => d.Id == id).ExecuteUpdateAsync(s => s.SetProperty(d => d.Bezeichnung, name), ct) > 0;
+        await using var transaktion = await db.Database.BeginTransactionAsync(ct);
+        await pruefplaene.DokumentGeaendertAsync(id, benutzer, ct);
+        var gefunden = await db.Dokumente.Aktive().Where(d => d.Id == id).ExecuteUpdateAsync(s => s.SetProperty(d => d.Bezeichnung, name), ct) > 0;
+        await transaktion.CommitAsync(ct);
+        return gefunden;
     }
 
     /// <summary>Wie bei allen Stammdaten wird nur das Kennzeichen gesetzt. Die Datei bleibt in der Ablage.</summary>
-    public async Task<bool> DeaktivierenAsync(int id, CancellationToken ct = default) =>
-        await db.Dokumente.Aktive().Where(d => d.Id == id).ExecuteUpdateAsync(s => s.SetProperty(d => d.AktivKz, false), ct) > 0;
+    public async Task<bool> DeaktivierenAsync(int id, string? benutzer = null, CancellationToken ct = default)
+    {
+        await using var transaktion = await db.Database.BeginTransactionAsync(ct);
+        await pruefplaene.DokumentGeaendertAsync(id, benutzer, ct);
+        var gefunden = await db.Dokumente.Aktive().Where(d => d.Id == id).ExecuteUpdateAsync(s => s.SetProperty(d => d.AktivKz, false), ct) > 0;
+        await transaktion.CommitAsync(ct);
+        return gefunden;
+    }
 
     private static async Task<byte[]> LesenAsync(Stream daten, int maxMegabyte, CancellationToken ct)
     {

@@ -20,13 +20,14 @@ public class StammdatenTests(Datenbank datenbank)
     }
 
     public static TheoryData<string> NichtLoeschbar => new(
-        "Teil", "Familie", "Merkmal", "Katalog", "Katalogwert", "Einheitenkatalog", "Lagerort", "Stueckliste", "Kategorie", "Lieferant", "Leistung", "Leistungskategorie");
+        "Teil", "Familie", "Merkmal", "Katalog", "Katalogwert", "Einheitenkatalog", "Lagerort", "Stueckliste", "Kategorie", "Lieferant", "Leistung", "Leistungskategorie", "Kunde", "Auftrag");
 
     [Theory]
     [MemberData(nameof(NichtLoeschbar))]
     public async Task Stammdaten_koennen_nicht_geloescht_werden(string art)
     {
         await using var db = datenbank.Neu();
+        static AufKunde Kunde() => new() { Name = Testdaten.Name("Kunde"), Kuerzel = Testdaten.Name("K"), Rechnungsverfahren = Rechnungsverfahren.Papier };
         object satz = art switch
         {
             "Teil" => Testdaten.Teil(),
@@ -36,6 +37,8 @@ public class StammdatenTests(Datenbank datenbank)
             "Katalogwert" => new TeiMerkmalWert { Wert = "radial", Katalog = Testdaten.Katalog() },
             "Einheitenkatalog" => new TeiEinheitKatalog { Bezeichnung = Testdaten.Name("Einheiten") },
             "Lagerort" => Testdaten.Lagerort(),
+            "Kunde" => Kunde(),
+            "Auftrag" => new AufAuftrag { Kunde = Kunde(), Nummer = 900_001, Status = AuftragStatus.Beauftragt, StatusSeit = DateTime.UtcNow },
             "Leistung" => new AufLeistung { Bezeichnung = Testdaten.Name("L"), KategorieId = 1 },
             "Leistungskategorie" => new AufLeistungKategorie { Bezeichnung = Testdaten.Name("LK"), ParentId = 1 },
             "Kategorie" => new TeiStuecklisteKategorie { Bezeichnung = Testdaten.Name("K") },

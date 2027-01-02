@@ -1,0 +1,197 @@
+@* Kopf und Vorgänge einer Komponente. Mit @key je Lebenslauf verwenden. *@
+@inject ServiceClient Client
+
+@* Die Angaben zu den Vorgängen stehen außerhalb des Formulars, deshalb achtet der ganze Bereich auf Änderungen. *@
+<section class="app-detail app-lebenslauf" aria-label="@Satz.Kennung" @oninput="_aenderung.Getippt" @onfocusout="_aenderung.Verlassen">
+    <div class="app-detail-kopf">
+        <h2 class="es-section-title"><Klappknopf Bereich="lebenslauf-angaben" @bind-Offen="_kopfOffen">@Satz.Kennung</Klappknopf></h2>
+        <Gesamtstatus Status="Satz.Gesamtstatus" />
+        <div class="app-kartenaktionen app-rechts">
+            <button type="button" class="es-button es-button-compact" data-aktion="hinweis-neu" @onclick="() => _hinweis = true">Hinweis hinzufügen</button>
+            <a class="es-button es-button-compact" data-aktion="code" target="_blank" href="druck/codes?ids=@Satz.Id">Code drucken</a>
+            <SpeichernKnopf Formular="lebenslauf-form" Offen="_aenderung.Offen(Stand) || _vorgaenge.Exists(Abweichend)" Laeuft="_laeuft" />
+        </div>
+    </div>
+    @if (_fehler is not null)
+    {
+        <div class="es-error-bar" role="alert">@_fehler</div>
+    }
+    @* Zugeklapptes bleibt erhalten, damit keine Eingabe verloren geht. *@
+    <div id="lebenslauf-angaben" class="app-klappinhalt" hidden="@(!_kopfOffen)">
+        <div>
+            @Satz.Kunde,
+            @if (Satz.AuftragId is { } auftrag)
+            {
+                <text>Auftrag <a href="auftraege?auftrag=@auftrag">@Satz.AuftragNummer</a>, </text>
+            }
+            @Satz.Leistung
+        </div>
+        <form id="lebenslauf-form" class="app-eingabezeile" @onsubmit="() => AusfuehrenAsync(SpeichernAsync)" @onsubmit:preventDefault>
+            <label class="es-field app-breit"><span class="es-label">Seriennummer</span><input class="es-input" name="seriennummer" @bind="_seriennummer" /></label>
+            <label class="es-check"><input type="checkbox" name="klaerung" @bind="_klaerung" /> Rückfrage beim Kunden</label>
+        </form>
+    </div>
+    @foreach (var vorgang in _vorgaenge)
+    {
+        var offen = _geklappt.GetValueOrDefault(vorgang.Id);
+        <div class="app-abschnitt" data-bereich="vorgang" @key="vorgang.Id">
+            <div class="app-detail-kopf">
+                <Klappknopf Bereich="@($"vorgang-{vorgang.Id}")" Offen="offen" OffenChanged="wert => _geklappt[vorgang.Id] = wert"><strong>@LebenslaufRegeln.Text(vorgang.Art)</strong></Klappknopf>
+                <span>@Zeit.Anzeigen(vorgang.Zeitpunkt)</span>
+                @if (vorgang.AuftragNummer is not null)
+                {
+                    <span>Auftrag @vorgang.AuftragNummer, @vorgang.Leistung</span>
+                }
+                <span class="es-hint">@vorgang.Benutzer</span>
+                @if (vorgang == _vorgaenge[0] && LebenslaufRegeln.Zuruecknehmbar(vorgang.Art))
+                {
+                    <div class="app-kartenaktionen app-rechts">
+                        <button type="button" class="es-button es-button-compact" data-aktion="vorgang-zurueck" disabled="@_laeuft" @onclick="() => _zurueck = vorgang">Zurücknehmen</button>
+                    </div>
+                }
+            </div>
+            <div id="vorgang-@vorgang.Id" class="app-klappinhalt" hidden="@(!offen)">
+                @if (_eingaben.TryGetValue(vorgang.Id, out var eingabe))
+                {
+                    <div class="app-eingabezeile">
+                        <label class="es-field app-breit"><span class="es-label">Fehler laut Kunde</span><textarea class="es-input" name="fehler-@vorgang.Id" rows="2" @bind="eingabe.Fehler"></textarea></label>
+                        <label class="es-field app-schmal">
+                            <span class="es-label">Garantie</span>
+                            <select class="es-input" name="garantie-@vorgang.Id" @bind="eingabe.Garantie">
+                                <option value="">–</option>
+                                @foreach (var garantie in LebenslaufRegeln.Garantien)
+                                {
+                                    <option value="@garantie">@LebenslaufRegeln.Text(garantie)</option>
+                                }
+                            </select>
+                        </label>
+                    </div>
+                }
+                @if (vorgang.Beschreibung is not null)
+                {
+                    <div class="app-freitext">@vorgang.Beschreibung</div>
+                }
+                <DokumentListe Ziel="@($"{Pfad}/vorgaenge/{vorgang.Id}/dokumente")" Dokumente="vorgang.Dokumente" Geaendert="() => AusfuehrenAsync(LadenAsync)" />
+            </div>
+        </div>
+    }
+</section>
+@if (_hinweis)
+{
+    <HinweisDialog Satz="Satz" Angelegt="HinweisAngelegtAsync" Geschlossen="() => _hinweis = false" />
+}
+@if (_zurueck is not null)
+{
+    <PflegeDialog Titel="@($"{LebenslaufRegeln.Text(_zurueck.Art)} zurücknehmen")" SpeichernText="Zurücknehmen" Speichern="ZuruecknehmenAsync" Geschlossen="() => _zurueck = null">
+        <div>
+            @if (_vorgaenge.Count == 1)
+            {
+                <text>Soll der Eingang zurückgenommen werden? Es ist der einzige Vorgang, deshalb wird der Lebenslauf @Satz.Kennung ganz entfernt.</text>
+            }
+            else
+            {
+                <text>Soll der Vorgang @LebenslaufRegeln.Text(_zurueck.Art) vom @Zeit.Anzeigen(_zurueck.Zeitpunkt) zurückgenommen werden?</text>
+            }
+        </div>
+    </PflegeDialog>
+}
+
+@code {
+    private class Eingabe
+    {
+        public string? Fehler { get; set; }
+        public Garantie? Garantie { get; set; }
+    }
+
+    private string? _seriennummer;
+    private bool _klaerung;
+    private List<VorgangDto> _vorgaenge = [];
+    /// <summary>Angaben zu den Eingängen nach Id des Vorgangs.</summary>
+    private readonly Dictionary<int, Eingabe> _eingaben = [];
+    // Zuerst ist alles zugeklappt.
+    private bool _kopfOffen;
+    /// <summary>Ob ein Vorgang offen ist, nach Id. Ohne Eintrag ist er zu.</summary>
+    private readonly Dictionary<int, bool> _geklappt = [];
+    private readonly Aenderung _aenderung = new();
+    private bool _hinweis;
+    private VorgangDto? _zurueck;
+    private string? _fehler;
+    private bool _laeuft;
+
+    [Parameter, EditorRequired] public LebenslaufDto Satz { get; set; } = null!;
+    /// <summary>Etwas wurde gespeichert, die Liste ist neu zu laden.</summary>
+    [Parameter] public EventCallback Geaendert { get; set; }
+    [Parameter] public EventCallback<string> Gemeldet { get; set; }
+
+    private ITuple Stand => (_seriennummer, _klaerung);
+    private string Pfad => $"api/lebenslaeufe/{Satz.Id}";
+
+    protected override Task OnInitializedAsync()
+    {
+        (_seriennummer, _klaerung) = (Satz.Seriennummer, Satz.KlaerungKz);
+        _aenderung.Merken(Stand);
+        return AusfuehrenAsync(LadenAsync);
+    }
+
+    // Noch nicht gespeicherte Eingaben bleiben stehen, z.B. nach dem Anhängen eines Bildes.
+    private async Task LadenAsync()
+    {
+        _vorgaenge = (await Client.HolenAsync<LebenslaufDetail>(Pfad)).Vorgaenge;
+        foreach (var v in _vorgaenge.Where(v => v.Art == Vorgangsart.Eingang))
+            _eingaben.TryAdd(v.Id, new() { Fehler = v.Fehlerbeschreibung, Garantie = v.Garantie });
+    }
+
+    private async Task AusfuehrenAsync(Func<Task> aktion)
+    {
+        if (_laeuft)
+            return;
+        (_laeuft, _fehler) = (true, null);
+        try
+        {
+            await aktion();
+        }
+        catch (ServiceFehler e)
+        {
+            _fehler = e.Message;
+        }
+        finally
+        {
+            _laeuft = false;
+        }
+    }
+
+    private async Task SpeichernAsync()
+    {
+        var stand = Stand;
+        await Client.AendernAsync(Pfad, new LebenslaufEingabe(_seriennummer, _klaerung));
+        _aenderung.Merken(stand);
+        foreach (var v in _vorgaenge.FindAll(Abweichend))
+            await Client.AendernAsync($"{Pfad}/vorgaenge/{v.Id}", new VorgangEingabe(_eingaben[v.Id].Fehler, _eingaben[v.Id].Garantie));
+        _eingaben.Clear();
+        await LadenAsync();
+        await Gemeldet.InvokeAsync("Gespeichert.");
+        await Geaendert.InvokeAsync();
+    }
+
+    private bool Abweichend(VorgangDto v) =>
+        _eingaben.TryGetValue(v.Id, out var e) && !(Aenderung.Gleich(e.Fehler, v.Fehlerbeschreibung) && e.Garantie == v.Garantie);
+
+    private async Task HinweisAngelegtAsync(int id)
+    {
+        // Aufgeklappt, damit sich gleich Dokumente anhängen lassen.
+        _geklappt[id] = true;
+        await LadenAsync();
+        await Gemeldet.InvokeAsync("Hinweis hinzugefügt.");
+        await Geaendert.InvokeAsync();
+    }
+
+    private async Task ZuruecknehmenAsync()
+    {
+        await Client.LoeschenAsync($"{Pfad}/vorgaenge/{_zurueck!.Id}");
+        // Ohne Vorgang gibt es den Lebenslauf nicht mehr.
+        if (_vorgaenge.Count > 1)
+            await LadenAsync();
+        await Gemeldet.InvokeAsync($"{LebenslaufRegeln.Text(_zurueck.Art)} zurückgenommen.");
+        await Geaendert.InvokeAsync();
+    }
+}

@@ -18,14 +18,16 @@ public class GotenbergClient(HttpClient http, ILogger<GotenbergClient> protokoll
         string Mm(decimal wert) => wert.ToString(CultureInfo.InvariantCulture) + "mm";
         // Die Dateinamen gibt Gotenberg vor.
         Datei("index.html", html.Inhalt);
-        Datei("header.html", html.Kopf);
-        Datei("footer.html", html.Fuss);
+        if (html.Kopf is not null)
+            Datei("header.html", html.Kopf);
+        if (html.Fuss is not null)
+            Datei("footer.html", html.Fuss);
         Feld("paperWidth", Mm(210));
         Feld("paperHeight", Mm(297));
         Feld("marginTop", Mm(html.RandOben));
         Feld("marginBottom", Mm(html.RandUnten));
-        Feld("marginLeft", Mm(15));
-        Feld("marginRight", Mm(15));
+        Feld("marginLeft", Mm(html.RandSeiten));
+        Feld("marginRight", Mm(html.RandSeiten));
         Feld("printBackground", "true");
 
         try

@@ -1,0 +1,165 @@
+@* Felder eines Prüfschritts. Ohne Satz wird ein neuer angelegt. Mit neuem @key beginnt es von vorn. *@
+@inject ServiceClient Client
+@inject Sitzung Sitzung
+
+@if (_fehler is not null)
+{
+    <div class="es-error-bar" role="alert">@_fehler</div>
+}
+<form class="app-eingabezeile" data-bereich="schritt" @onsubmit="() => AusfuehrenAsync(SpeichernAsync)" @onsubmit:preventDefault @oninput="_aenderung.Getippt" @onfocusout="_aenderung.Verlassen">
+    <label class="es-field app-breit"><span class="es-label">Prüfschritt</span><input class="es-input" name="bezeichnung" required placeholder="z.B. Versorgung 24 V" @bind="_bezeichnung" /></label>
+    <label class="es-field app-schmal">
+        <span class="es-label">Art</span>
+        <select class="es-input" name="art" @bind="_art" @bind:after="ArtGewechselt">
+            @foreach (var art in Enum.GetValues<Pruefart>())
+            {
+                <option value="@art">@PruefplanRegeln.Text(art)</option>
+            }
+        </select>
+    </label>
+    @if (_art == Pruefart.Messend)
+    {
+        <label class="es-field app-schmal"><span class="es-label">Untere Grenze</span><input class="es-input" name="untere-grenze" inputmode="decimal" autocomplete="off" @bind="_untere" /></label>
+        <label class="es-field app-schmal"><span class="es-label">Obere Grenze</span><input class="es-input" name="obere-grenze" inputmode="decimal" autocomplete="off" @bind="_obere" /></label>
+        <label class="es-field app-schmal">
+            <span class="es-label">Einheit</span>
+            <select class="es-input" name="einheit" required @bind="_einheitId">
+                <option value="">Bitte wählen</option>
+                @if (Satz is { EinheitId: { } bisher } && !Einheiten.Exists(e => e.Id == bisher))
+                {
+                    // Ihr Katalog ist inzwischen inaktiv.
+                    <option value="@bisher">@Satz.Einheit</option>
+                }
+                @foreach (var katalog in Einheiten.GroupBy(e => e.Katalog))
+                {
+                    <optgroup label="@katalog.Key">
+                        @foreach (var einheit in katalog)
+                        {
+                            <option value="@einheit.Id">@einheit.Bezeichnung</option>
+                        }
+                    </optgroup>
+                }
+            </select>
+        </label>
+    }
+    <label class="es-field app-zeile"><span class="es-label">Vorgabe</span><textarea class="es-input" name="vorgabe" rows="2" placeholder="Was und wie zu prüfen ist" @bind="_vorgabe"></textarea></label>
+    <button type="submit" class="es-button" data-aktion="schritt-speichern" disabled="@(_laeuft || !Offen)">@(Satz is null ? "Hinzufügen" : "Übernehmen")</button>
+    @if (Satz is not null)
+    {
+        var gesperrt = _laeuft || Offen;
+        var hinweis = Offen ? "Erst übernehmen oder abbrechen" : null;
+        @if (Satz.AktivKz)
+        {
+            <button type="button" class="es-button" data-aktion="schritt-hoch" disabled="@(gesperrt || Erster)" title="@hinweis" @onclick="() => AusfuehrenAsync(() => VerschiebenAsync(true))">Nach oben</button>
+            <button type="button" class="es-button" data-aktion="schritt-runter" disabled="@(gesperrt || Letzter)" title="@hinweis" @onclick="() => AusfuehrenAsync(() => VerschiebenAsync(false))">Nach unten</button>
+        }
+        <button type="button" class="es-button" data-aktion="schritt-aktiv" disabled="@gesperrt" title="@hinweis" @onclick="() => AusfuehrenAsync(AktivUmschaltenAsync)">@(Satz.AktivKz ? "Deaktivieren" : "Aktivieren")</button>
+    }
+    @if (Satz is not null || Offen)
+    {
+        <button type="button" class="es-button" data-aktion="schritt-abbrechen" disabled="@_laeuft" @onclick="Abgebrochen">Abbrechen</button>
+    }
+</form>
+
+@code {
+    private string _bezeichnung = "";
+    private Pruefart _art = Pruefart.Attributiv;
+    private string? _vorgabe;
+    private string? _untere;
+    private string? _obere;
+    private int? _einheitId;
+
+    private readonly Aenderung _aenderung = new();
+    private PruefschrittDto? _bisher;
+    private bool _gemeldet;
+    private string? _fehler;
+    private bool _laeuft;
+
+    [Parameter, EditorRequired] public int LeistungId { get; set; }
+    [Parameter] public PruefschrittDto? Satz { get; set; }
+    [Parameter, EditorRequired] public List<EinheitAuswahl> Einheiten { get; set; } = [];
+    [Parameter] public bool Erster { get; set; }
+    [Parameter] public bool Letzter { get; set; }
+    /// <summary>Es gibt jetzt ungespeicherte Eingaben oder keine mehr.</summary>
+    [Parameter] public EventCallback<bool> OffenGeaendert { get; set; }
+    [Parameter] public EventCallback Gespeichert { get; set; }
+    [Parameter] public EventCallback Verschoben { get; set; }
+    [Parameter] public EventCallback Abgebrochen { get; set; }
+
+    private ITuple Stand => (_bezeichnung, _art, _vorgabe, _untere, _obere, _einheitId);
+    private bool Offen => _aenderung.Offen(Stand);
+    private string Pfad => $"api/pruefplaene/{LeistungId}/schritte";
+
+    protected override void OnInitialized() => _aenderung.Merken(Stand);
+
+    // Nach dem Neuladen gilt auch, was andere geändert haben, außer hier ist etwas ungespeichert.
+    protected override void OnParametersSet()
+    {
+        if (Satz is not null && Satz != _bisher && !Offen)
+        {
+            (_bezeichnung, _art, _vorgabe, _einheitId) = (Satz.Bezeichnung, Satz.Art, Satz.Vorgabe, Satz.EinheitId);
+            (_untere, _obere) = (Text(Satz.UntereGrenze), Text(Satz.ObereGrenze));
+            _aenderung.Merken(Stand);
+        }
+        _bisher = Satz;
+
+        static string? Text(decimal? zahl) => zahl is { } wert ? ZahlEingabe.Anzeigen(wert) : null;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_gemeldet == Offen)
+            return;
+        _gemeldet = Offen;
+        await OffenGeaendert.InvokeAsync(_gemeldet);
+    }
+
+    private void ArtGewechselt()
+    {
+        if (_art != Pruefart.Messend)
+            (_untere, _obere, _einheitId) = (null, null, null);
+    }
+
+    private async Task AusfuehrenAsync(Func<Task> aktion)
+    {
+        if (_laeuft)
+            return;
+        (_laeuft, _fehler) = (true, null);
+        try
+        {
+            await aktion();
+        }
+        catch (ServiceFehler e)
+        {
+            _fehler = e.Message;
+        }
+        finally
+        {
+            _laeuft = false;
+        }
+    }
+
+    private string Benutzer() => Sitzung.Benutzer.Length > 0 ? Sitzung.Benutzer : throw new ServiceFehler("Bitte den Benutzer eingeben.");
+
+    private async Task SpeichernAsync()
+    {
+        var eingabe = new PruefschrittEingabe(_bezeichnung, _art, Benutzer(), _vorgabe, Grenze(_untere, "untere"), Grenze(_obere, "obere"), _einheitId);
+        await Client.SpeichernAsync(Pfad, Satz?.Id, eingabe);
+        await Gespeichert.InvokeAsync();
+
+        static decimal? Grenze(string? text, string welche) => string.IsNullOrWhiteSpace(text) ? null
+            : ZahlEingabe.Lesen(text, out var zahl) ? zahl : throw new ServiceFehler($"Die {welche} Grenze ist keine Zahl.");
+    }
+
+    private async Task VerschiebenAsync(bool nachOben)
+    {
+        await Client.AendernAsync($"{Pfad}/{Satz!.Id}/position", new VerschiebenEingabe(nachOben, Benutzer()));
+        await Verschoben.InvokeAsync();
+    }
+
+    private async Task AktivUmschaltenAsync()
+    {
+        await Client.AendernAsync($"{Pfad}/{Satz!.Id}", new PruefschrittEingabe(Satz.Bezeichnung, Satz.Art, Benutzer(), Satz.Vorgabe, Satz.UntereGrenze, Satz.ObereGrenze, Satz.EinheitId, !Satz.AktivKz));
+        await Gespeichert.InvokeAsync();
+    }
+}

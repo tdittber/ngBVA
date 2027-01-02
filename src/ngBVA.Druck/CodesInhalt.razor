@@ -1,0 +1,17 @@
+@* Codes zum Ausschneiden oder für Etikettenbögen mit 24 Feldern zu 70 x 37 mm. *@
+
+@foreach (var bogen in Kennungen.Chunk(FelderJeBogen))
+{
+    <div class="codebogen">
+        @foreach (var kennung in bogen)
+        {
+            <div class="code">@((MarkupString)QrCode.Svg(kennung))<span>@kennung</span></div>
+        }
+    </div>
+}
+
+@code {
+    private const int FelderJeBogen = 24;
+
+    [Parameter, EditorRequired] public List<string> Kennungen { get; set; } = [];
+}

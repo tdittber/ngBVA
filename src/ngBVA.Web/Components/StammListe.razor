@@ -6,16 +6,22 @@
 <div class="es-toolbar">
     <input class="es-input app-suche" type="search" placeholder="Suchen" aria-label="@Titel durchsuchen" @bind="_suche" @bind:event="oninput" />
     @Filterleiste
-    <label class="es-check"><input type="checkbox" checked="@_auchInaktive" @onchange="InaktiveUmschaltenAsync" /> Auch inaktive</label>
-    <button type="button" class="es-button es-button-compact app-rechts" data-aktion="neu" @onclick="() => Oeffnen(null)">@NeuText</button>
+    @if (!OhneInaktive)
+    {
+        <label class="es-check"><input type="checkbox" checked="@_auchInaktive" @onchange="InaktiveUmschaltenAsync" /> Auch inaktive</label>
+    }
+    @if (NeuText is not null)
+    {
+        <button type="button" class="es-button es-button-compact app-rechts" data-aktion="neu" @onclick="NeuAsync">@NeuText</button>
+    }
 </div>
 @if (_fehler is not null)
 {
     <div class="es-error-bar" role="alert">@_fehler <button type="button" class="es-button es-button-compact" @onclick="LadenAsync">Erneut versuchen</button></div>
 }
+@{ var treffer = _saetze is null ? [] : Treffer(); }
 @if (_saetze is not null)
 {
-    var treffer = Treffer();
     @if (treffer.Count == 0)
     {
         <div class="es-info-bar">@(_saetze.Count == 0 ? "Noch keine Einträge vorhanden." : "Kein Eintrag passt zu Suche und Filter.")</div>
@@ -37,7 +43,7 @@
                     {
                         var gewaehlt = Details is not null && satz == _gewaehlt;
                         <tr class="@ZeilenKlasse(satz, gewaehlt)" tabindex="@(Details is null ? null : "0")" aria-current="@(gewaehlt ? "true" : null)"
-                            @onclick="() => Waehlen(satz)" @onkeydown="e => Taste(e, satz)" @ondblclick="() => Oeffnen(satz)">
+                            @onclick="() => WaehlenAsync(satz)" @onkeydown="e => Taste(e, satz)" @ondblclick="() => Oeffnen(satz)">
                             <TabellenZellen Tabelle="_tabelle" Satz="satz" />
                             <td class="app-aktion">
                                 @if (Dialog is not null)
@@ -51,15 +57,18 @@
             </table>
         </div>
     }
-    @if (Details is not null && _gewaehlt is not null && treffer.Contains(_gewaehlt))
+}
+<UngespeichertSchutz @ref="_schutz" Geaendert="StateHasChanged">
+    @* Mit ungespeicherten Änderungen bleibt die Ansicht stehen, auch wenn Suche oder Filter ihre Zeile ausblenden. *@
+    @if (Details is not null && _gewaehlt is not null && (treffer.Contains(_gewaehlt) || _schutz is { Offen: true }))
     {
         @Details(_gewaehlt)
     }
-}
-@if (_neu)
-{
-    @NeuDetails
-}
+    @if (_neu)
+    {
+        @NeuDetails
+    }
+</UngespeichertSchutz>
 @if (_offen && Dialog is not null)
 {
     @Dialog(new(_auswahl, EventCallback.Factory.Create(this, GeschlossenAsync)))
@@ -73,18 +82,27 @@
     private T? _auswahl;
     private T? _gewaehlt;
     private bool _neu;
+    private UngespeichertSchutz? _schutz;
     private string _suche = "";
     private string? _fehler;
     private bool _auchInaktive;
     private bool _offen;
 
     [Parameter, EditorRequired] public string Titel { get; set; } = "";
-    [Parameter, EditorRequired] public string NeuText { get; set; } = "";
+    /// <summary>Ohne Text lässt sich hier nichts anlegen.</summary>
+    [Parameter] public string? NeuText { get; set; }
     /// <summary>Lädt die Sätze; der Parameter gibt an, ob auch inaktive gewünscht sind.</summary>
     [Parameter, EditorRequired] public Func<bool, Task<List<T>>> Laden { get; set; } = null!;
     [Parameter, EditorRequired] public Func<T, string?> SuchText { get; set; } = null!;
     [Parameter, EditorRequired] public Func<T, bool> IstAktiv { get; set; } = null!;
     [Parameter, EditorRequired] public Spalte<T>[] Spalten { get; set; } = null!;
+    /// <summary>Titel der Spalte, nach der zuerst sortiert ist. Ohne Angabe die erste.</summary>
+    [Parameter] public string? StartSortierung { get; set; }
+    [Parameter] public bool StartAbsteigend { get; set; }
+    /// <summary>Schlüssel der Zeile, die nach dem ersten Laden gewählt ist.</summary>
+    [Parameter] public int? StartId { get; set; }
+    /// <summary>Blendet die Auswahl „Auch inaktive“ aus, wenn es keine inaktiven Sätze gibt.</summary>
+    [Parameter] public bool OhneInaktive { get; set; }
     /// <summary>Name, unter dem der Browser ausgeblendete Spalten speichert. Ohne ihn sind immer alle Spalten sichtbar.</summary>
     [Parameter] public string? SpaltenSpeicher { get; set; }
     /// <summary>Eigene Reihenfolge statt der Sortierung nach Spalten; der Parameter gibt an, ob absteigend.</summary>
@@ -101,10 +119,16 @@
     /// <summary>Erkennt die gewählte Zeile nach dem Neuladen wieder. Nötig, wenn Details gesetzt ist.</summary>
     [Parameter] public Func<T, int>? Schluessel { get; set; }
 
-    protected override Task OnInitializedAsync()
+    protected override async Task OnInitializedAsync()
     {
         _tabelle = new(Spalten);
-        return LadenAsync();
+        if (StartSortierung is not null)
+            _tabelle.SortierenNach(Spalten.Single(s => s.Titel == StartSortierung));
+        if (StartAbsteigend != _tabelle.Absteigend)
+            _tabelle.SortierenNach(_tabelle.Sortierung);
+        await LadenAsync();
+        if (StartId is not null)
+            _gewaehlt = _saetze?.Find(s => Schluessel!(s) == StartId);
     }
 
     private async Task LadenAsync()
@@ -113,7 +137,8 @@
         {
             _saetze = await Laden(_auchInaktive);
             if (_gewaehlt is not null && Schluessel is not null)
-                _gewaehlt = _saetze.Find(s => Schluessel(s) == Schluessel(_gewaehlt));
+                // Mit ungespeicherten Änderungen bleibt die Ansicht stehen, auch wenn der Satz nicht mehr in der Liste ist.
+                _gewaehlt = _saetze.Find(s => Schluessel(s) == Schluessel(_gewaehlt)) ?? (_schutz is { Offen: true } ? _gewaehlt : null);
             _fehler = null;
         }
         catch (ServiceFehler e)
@@ -128,11 +153,18 @@
     private string ZeilenKlasse(T satz, bool gewaehlt) =>
         string.Join(' ', new[] { IstAktiv(satz) ? null : "es-inactive", gewaehlt ? "app-gewaehlt" : null }.OfType<string>());
 
-    private void Taste(KeyboardEventArgs e, T satz)
+    private Task Taste(KeyboardEventArgs e, T satz) => e.Key == "Enter" ? WaehlenAsync(satz) : Task.CompletedTask;
+
+    private Task WaehlenAsync(T satz) => satz == _gewaehlt ? Task.CompletedTask : FragenAsync(() => Waehlen(satz));
+
+    private Task NeuAsync() => _neu ? Task.CompletedTask : FragenAsync(() => Oeffnen(null));
+
+    private Task FragenAsync(Action aktion) => _schutz!.FragenAsync(() =>
     {
-        if (e.Key == "Enter")
-            Waehlen(satz);
-    }
+        aktion();
+        StateHasChanged();
+        return Task.CompletedTask;
+    });
 
     private void Waehlen(T satz) => (_gewaehlt, _neu) = (satz, false);
 

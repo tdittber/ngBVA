@@ -1,22 +1,36 @@
 @inject ServiceClient Client
 
-<PflegeDialog Titel="@(Satz is null ? "Stücklisten-Kategorie anlegen" : "Stücklisten-Kategorie ändern")" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+<PflegeDialog Titel="@(Satz is null ? "Stücklisten-Kategorie anlegen" : "Stücklisten-Kategorie ändern")" Laden="LadenAsync" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
     <label class="es-field"><span class="es-label">Bezeichnung</span><input class="es-input" name="bezeichnung" required autofocus @bind="_bezeichnung" /></label>
+    <label class="es-field">
+        <span class="es-label">Übergeordnete Kategorie</span>
+        <select class="es-input" name="parent" @bind="_parentId">
+            <option value="">Keine</option>
+            @foreach (var knoten in _kategorien)
+            {
+                <option value="@knoten.Kategorie.Id">@knoten.Eingerueckt</option>
+            }
+        </select>
+    </label>
     <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
 </PflegeDialog>
 
 @code {
     private string _bezeichnung = "";
+    private int? _parentId;
     private bool _aktiv = true;
+    private List<StuecklisteKategorieKnoten> _kategorien = [];
 
-    [Parameter] public StammDto? Satz { get; set; }
+    [Parameter] public StuecklisteKategorieDto? Satz { get; set; }
     [Parameter] public EventCallback Geschlossen { get; set; }
 
-    protected override void OnInitialized()
+    private async Task LadenAsync()
     {
         if (Satz is not null)
-            (_bezeichnung, _aktiv) = (Satz.Bezeichnung, Satz.AktivKz);
+            (_bezeichnung, _parentId, _aktiv) = (Satz.Bezeichnung, Satz.ParentId, Satz.AktivKz);
+        _kategorien = StuecklisteKategorieBaum.Sortieren((await Client.HolenAsync<List<StuecklisteKategorieDto>>("api/stuecklistenkategorien?auchInaktive=true"))
+            .FindAll(k => k.Id != Satz?.Id && (k.AktivKz || k.Id == _parentId)));
     }
 
-    private Task SpeichernAsync() => Client.SpeichernAsync("api/stuecklistenkategorien", Satz?.Id, new StammEingabe(_bezeichnung, _aktiv));
+    private Task SpeichernAsync() => Client.SpeichernAsync("api/stuecklistenkategorien", Satz?.Id, new StuecklisteKategorieEingabe(_bezeichnung, _parentId, _aktiv));
 }

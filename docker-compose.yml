@@ -27,6 +27,8 @@ services:
     environment:
       ConnectionStrings__Ngbva: Host=db;Database=ngbva;Username=ngbva;Password=${NGBVA_DB_KENNWORT:-ngbva_dev}
       Druck__Url: http://druck:3000/
+      # Nummer des ersten Auftrags. Bei der Produktivübernahme hier die nächste freie Nummer eintragen, danach zählt ngBVA fortlaufend weiter.
+      Auftrag__ErsteNummer: ${NGBVA_ERSTE_AUFTRAGSNUMMER:-1}
     ports:
       - "127.0.0.1:8085:8080"
     volumes:

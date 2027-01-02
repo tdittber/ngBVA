@@ -31,6 +31,14 @@ public enum DokumentKlasse
     Teil = 0,
     /// <summary>Logo eines Drucklayouts.</summary>
     Drucklayout = 1,
+    /// <summary>Z.B. die Bestellung des Kunden.</summary>
+    Auftrag = 2,
+    /// <summary>Vorgang eines Lebenslaufs, z.B. ein Bild der Platine.</summary>
+    Vorgang = 3,
+    /// <summary>Z.B. eine Arbeitsanweisung.</summary>
+    Pruefschritt = 4,
+    // 5 ist für ausgestellte Belege vorgesehen.
+    Pruefplan = 6,
 }
 
 /// <summary>Ordnet ein Dokument einem Datensatz einer beliebigen Tabelle zu.</summary>

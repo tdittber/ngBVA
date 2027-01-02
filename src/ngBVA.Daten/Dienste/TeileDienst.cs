@@ -71,9 +71,7 @@ public class TeileDienst(BvaDbContext db, FamilieDienst familien, MerkmalDienst 
             .Select(p => new TeilStuecklisteZeile(p.Id, p.StuecklisteId, p.Stueckliste.Bezeichnung, p.Menge, p.Position, p.Variante))
             .ToListAsync(ct);
 
-        var dokumente = await db.DokumentZuordnungen
-            .Where(z => z.KlasseId == DokumentKlasse.Teil && z.KlasseKey == teilId && z.Dokument.AktivKz).OrderBy(z => z.DokumentId)
-            .Select(z => new DokumentZeile(z.DokumentId, z.Dokument.Bezeichnung, z.Dokument.Art.IstBild ? DokumentArt.Bild : DokumentArt.Pdf)).ToListAsync(ct);
+        var dokumente = await db.DokumenteZu(DokumentKlasse.Teil, teilId).ToListAsync(ct);
 
         return new(teil, merkmale, bestaende, lieferanten, stuecklisten, dokumente);
     }

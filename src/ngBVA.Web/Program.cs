@@ -43,6 +43,8 @@ app.MapGet("/druck/stuecklisten/{id:int}", (int id, ServiceClient client, HttpRe
 app.MapGet("/druck/preisliste", (int? kategorieId, ServiceClient client, HttpResponse antwort) => 
     DruckAsync($"api/druck/preisliste{(kategorieId is null ? null : $"?kategorieId={kategorieId}")}", client, antwort));
 app.MapGet("/druck/drucklayouts/{id:int}", (int id, ServiceClient client, HttpResponse antwort) => DruckAsync($"api/druck/drucklayouts/{id}", client, antwort));
+app.MapGet("/druck/codes", (int? auftragId, int[] ids, ServiceClient client, HttpResponse antwort) =>
+    DruckAsync($"api/druck/codes?{string.Join('&', [.. ids.Select(id => $"ids={id}"), .. auftragId is { } auftrag ? new[] { $"auftragId={auftrag}" } : []])}", client, antwort));
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.Run();
 

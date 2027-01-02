@@ -4,8 +4,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using ngBVA.Daten;
 using Testcontainers.PostgreSql;
 
 namespace ngBVA.Service.Tests;
@@ -29,6 +31,15 @@ public class ServiceFixture : IAsyncLifetime
     {
         await _factory.DisposeAsync();
         await _container.DisposeAsync();
+    }
+
+    /// <summary>Für Daten, die sich über den Service noch nicht anlegen lassen.</summary>
+    public async Task SpeichernAsync(object satz)
+    {
+        await using var bereich = _factory.Services.CreateAsyncScope();
+        var db = bereich.ServiceProvider.GetRequiredService<BvaDbContext>();
+        db.Add(satz);
+        await db.SaveChangesAsync();
     }
 
     public Task<McpClient> McpAsync() => McpClient.CreateAsync(new HttpClientTransport(
@@ -362,7 +373,7 @@ public class ServiceTests(ServiceFixture fixture) : IClassFixture<ServiceFixture
     [Fact]
     public async Task Stueckliste_mit_Kategorie_und_Variante_ausbuchen()
     {
-        var kategorie = await NeuAsync("/api/stuecklistenkategorien", new StammEingabe(Name("K")));
+        var kategorie = await NeuAsync("/api/stuecklistenkategorien", new StuecklisteKategorieEingabe(Name("K")));
         var (teil, ort) = (await TeilAsync(), await LagerortAsync());
         await ZugangAsync(teil, ort, 5);
         var name = Name("SL");
@@ -542,6 +553,221 @@ public class ServiceTests(ServiceFixture fixture) : IClassFixture<ServiceFixture
         var zuViel = await mcp.CallToolAsync("buchen", Buchung("Abgang", 6));
         Assert.True(zuViel.IsError);
         Assert.Contains("reicht nicht", Text(zuViel));
+    }
+
+    [Fact]
+    public async Task Stuecklistenkategorien_bilden_einen_Baum()
+    {
+        const string Pfad = "/api/stuecklistenkategorien";
+        async Task AbgelehntAsync(int? id, StuecklisteKategorieEingabe e, string meldung)
+        {
+            var antwort = id is null ? await _http.PostAsJsonAsync(Pfad, e) : await _http.PutAsJsonAsync($"{Pfad}/{id}", e);
+            Assert.Equal(HttpStatusCode.Conflict, antwort.StatusCode);
+            Assert.Contains(meldung, (string)(await antwort.Content.ReadFromJsonAsync<JsonNode>())!["detail"]!);
+        }
+        async Task AendernAsync(int id, StuecklisteKategorieEingabe e) => Assert.Equal(HttpStatusCode.NoContent, (await _http.PutAsJsonAsync($"{Pfad}/{id}", e)).StatusCode);
+
+        var (oben, anders, mitte, unten) = (Name("Oben"), Name("Anders"), Name("Mitte"), Name("Unten"));
+        var obenId = await NeuAsync(Pfad, new StuecklisteKategorieEingabe(oben));
+        var andersId = await NeuAsync(Pfad, new StuecklisteKategorieEingabe(anders));
+        var mitteId = await NeuAsync(Pfad, new StuecklisteKategorieEingabe(mitte, obenId));
+        var untenId = await NeuAsync(Pfad, new StuecklisteKategorieEingabe(unten, mitteId));
+        await AbgelehntAsync(null, new(Name("K"), 999999), "nicht vorhanden");
+        // Dieselbe Bezeichnung ist nur innerhalb einer Kategorie verboten, auch ganz oben.
+        await AbgelehntAsync(null, new(oben), "bereits vorhanden");
+        await AbgelehntAsync(null, new(mitte, obenId), "bereits vorhanden");
+        await NeuAsync(Pfad, new StuecklisteKategorieEingabe(mitte, andersId));
+        await AbgelehntAsync(obenId, new(oben, obenId), "unter sich selbst");
+        await AbgelehntAsync(obenId, new(oben, untenId), "unter sich selbst");
+
+        var liste = await NeuAsync("/api/stuecklisten", new StuecklisteEingabe(Name("SL"), KategorieId: untenId));
+        async Task<string?> KategorieAsync() => (await _http.GetFromJsonAsync<List<StuecklisteDto>>("/api/stuecklisten"))!.Single(l => l.Id == liste).Kategorie;
+        Assert.Equal($"{oben} / {mitte} / {unten}", await KategorieAsync());
+        await AendernAsync(untenId, new(unten, andersId, false));
+        Assert.Equal($"{anders} / {unten}", await KategorieAsync());
+        Assert.DoesNotContain((await _http.GetFromJsonAsync<List<StuecklisteKategorieDto>>(Pfad))!, k => k.Id == untenId);
+        var satz = (await _http.GetFromJsonAsync<List<StuecklisteKategorieDto>>($"{Pfad}?auchInaktive=true"))!.Single(k => k.Id == untenId);
+        Assert.Equal((andersId, false), (satz.ParentId, satz.AktivKz));
+        Assert.Equal(HttpStatusCode.NotFound, (await _http.PutAsJsonAsync($"{Pfad}/999999", new StuecklisteKategorieEingabe("x"))).StatusCode);
+    }
+
+    /// <summary>Eindeutiges Kürzel, es darf nur aus Buchstaben bestehen.</summary>
+    private static string Kuerzel() => string.Concat(Guid.NewGuid().ToString("N").Select(c => (char)(c <= '9' ? c - '0' + 'A' : c - 'a' + 'K')));
+
+    private async Task AbgelehntAsync(string pfad, int? id, object e, string meldung)
+    {
+        var antwort = id is null ? await _http.PostAsJsonAsync(pfad, e) : await _http.PutAsJsonAsync($"{pfad}/{id}", e);
+        Assert.Equal(HttpStatusCode.Conflict, antwort.StatusCode);
+        Assert.Contains(meldung, (string)(await antwort.Content.ReadFromJsonAsync<JsonNode>())!["detail"]!);
+    }
+
+    private async Task AendernAsync(string pfad, object e) => Assert.Equal(HttpStatusCode.NoContent, (await _http.PutAsJsonAsync(pfad, e)).StatusCode);
+
+    [Fact]
+    public async Task Standorte_uebernehmen_Angaben_ueber_mehrere_Ebenen()
+    {
+        const string Pfad = "/api/kunden";
+        async Task<KundeDto> SatzAsync(int id) => (await _http.GetFromJsonAsync<List<KundeDto>>($"{Pfad}?auchInaktive=true"))!.Single(k => k.Id == id);
+        var (name, kuerzel) = (Name("Muster"), Kuerzel());
+        var haupt = new KundeAngaben(kuerzel.ToLowerInvariant(), "Frau A", "Hauptstr. 1", Rechnungsverfahren: Rechnungsverfahren.Papier, Anmerkung: " ");
+        await AbgelehntAsync(Pfad, null, new KundeEingabe(name, new()), "Pflicht");
+        await AbgelehntAsync(Pfad, null, new KundeEingabe(name, haupt with { Kuerzel = "Ä1" }), "Buchstaben");
+        await AbgelehntAsync(Pfad, null, new KundeEingabe(name, haupt with { Rechnungsverfahren = Rechnungsverfahren.Email }), "E-Mail-Adresse");
+        var oben = await NeuAsync(Pfad, new KundeEingabe(name, haupt));
+        await AbgelehntAsync(Pfad, null, new KundeEingabe(Name("Anderer"), haupt), "bereits vorhanden");
+        await AbgelehntAsync(Pfad, null, new KundeEingabe(name, haupt with { Kuerzel = Kuerzel() }), "bereits vorhanden");
+
+        var mitte = await NeuAsync(Pfad, new KundeEingabe("Werk Ulm", new(Lieferanschrift: "Tor 3"), oben));
+        var unten = await NeuAsync(Pfad, new KundeEingabe("Halle 2", new(Ansprechpartner: "Herr B"), mitte));
+        var satz = await SatzAsync(unten);
+        Assert.Equal($"{name} Werk Ulm Halle 2", satz.Anzeigename);
+        Assert.Equal(new KundeAngaben(Ansprechpartner: "Herr B"), satz.Eigene);
+        Assert.Equal(new KundeAngaben(kuerzel, "Herr B", "Hauptstr. 1", "Tor 3", Rechnungsverfahren.Papier), satz.Wirksam);
+        await AbgelehntAsync(Pfad, oben, new KundeEingabe(name, haupt, unten), "unter sich selbst");
+        await AbgelehntAsync(Pfad, null, new KundeEingabe("Halle 2", new(), mitte), "bereits vorhanden");
+        await AbgelehntAsync(Pfad, unten, new KundeEingabe("Halle 2", new()), "Pflicht");
+
+        // Änderungen am übergeordneten Kunden wirken bis nach unten.
+        await AendernAsync($"{Pfad}/{oben}", new KundeEingabe(name + "x", haupt with { Rechnungsanschrift = "Neue Str. 2", RechnungEmail = "a@example.com" }));
+        satz = await SatzAsync(unten);
+        Assert.Equal(($"{name}x Werk Ulm Halle 2", "Neue Str. 2"), (satz.Anzeigename, satz.Wirksam.Rechnungsanschrift));
+        // Der Standort braucht die E-Mail-Adresse von oben, deshalb kann sie dort nicht mehr entfallen.
+        await AendernAsync($"{Pfad}/{mitte}", new KundeEingabe("Werk Ulm", new(Rechnungsverfahren: Rechnungsverfahren.Email), oben));
+        await AbgelehntAsync(Pfad, oben, new KundeEingabe(name, haupt), "Werk Ulm");
+        Assert.Equal("a@example.com", (await SatzAsync(oben)).Wirksam.RechnungEmail);
+        Assert.Equal(HttpStatusCode.NotFound, (await _http.PutAsJsonAsync($"{Pfad}/999999", new KundeEingabe("x", haupt with { Kuerzel = Kuerzel() }))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Name_eines_Standorts_ist_nur_beim_selben_Kunden_eindeutig()
+    {
+        const string Pfad = "/api/kunden";
+        async Task<(string, string)> NamenAsync(int id) =>
+            (await _http.GetFromJsonAsync<List<KundeDto>>(Pfad))!.Single(k => k.Id == id) is var k ? (k.Name, k.Anzeigename) : default;
+        var (jci, muster) = (Name("JCI"), Name("Muster"));
+        var (oben, anderer) = (await KundeAsync(jci), await KundeAsync(muster));
+        var dresden = await NeuAsync(Pfad, new KundeEingabe("Dresden", new(), oben));
+        Assert.Equal(("Dresden", $"{jci} Dresden"), await NamenAsync(dresden));
+        Assert.Equal(("Dresden", $"{muster} Dresden"), await NamenAsync(await NeuAsync(Pfad, new KundeEingabe("Dresden", new(), anderer))));
+
+        // Der vorangestellte Name wird auch dann nicht gespeichert, wenn ihn jemand mit eingibt.
+        await AbgelehntAsync(Pfad, null, new KundeEingabe($"{jci} Dresden", new(), oben), "bereits vorhanden");
+        await AendernAsync($"{Pfad}/{dresden}", new KundeEingabe($"{jci.ToLowerInvariant()}  Dresden", new(), oben));
+        Assert.Equal(("Dresden", $"{jci} Dresden"), await NamenAsync(dresden));
+        Assert.Equal(("Halle 2", $"{jci} Dresden Halle 2"), await NamenAsync(await NeuAsync(Pfad, new KundeEingabe($"{jci} Dresden Halle 2", new(), dresden))));
+        // Nur ganze Wörter zählen.
+        Assert.Equal($"{jci}-Nord", (await NamenAsync(await NeuAsync(Pfad, new KundeEingabe($"{jci}-Nord", new(), oben)))).Item1);
+
+        var auftrag = await NeuAsync("/api/auftraege", new AuftragEingabe(dresden));
+        Assert.Equal($"{jci} Dresden", (await _http.GetFromJsonAsync<List<AuftragDto>>("/api/auftraege"))!.Single(a => a.Id == auftrag).Kunde);
+    }
+
+    [Fact]
+    public async Task Kuerzel_der_Leistung_nur_bei_Reparatur_und_nur_aus_Buchstaben_und_Ziffern()
+    {
+        async Task<HttpResponseMessage> SendenAsync(int kategorie, string kuerzel) =>
+            await _http.PostAsJsonAsync("/api/leistungen", new LeistungEingabe(Name("L"), kategorie, 10, Kuerzel: kuerzel));
+        foreach (var (kategorie, kuerzel, meldung) in new[] { (1, "8ÄT", "A–Z"), (1, "8-AT", "A–Z"), (2, "AKKU", "kein Kürzel") })
+        {
+            var antwort = await SendenAsync(kategorie, kuerzel);
+            Assert.Equal(HttpStatusCode.Conflict, antwort.StatusCode);
+            Assert.Contains(meldung, (string)(await antwort.Content.ReadFromJsonAsync<JsonNode>())!["detail"]!);
+        }
+        var id = (await (await SendenAsync(1, " 8at16 ")).Content.ReadFromJsonAsync<NeueId>())!.Id;
+        Assert.Equal("8AT16", (await _http.GetFromJsonAsync<List<LeistungDto>>("/api/leistungen"))!.Single(l => l.Id == id).Kuerzel);
+        // Mehrere Leistungen für dieselbe Karte dürfen dasselbe Kürzel haben.
+        Assert.Equal(HttpStatusCode.Created, (await SendenAsync(1, "8AT16")).StatusCode);
+    }
+
+    private Task<int> KundeAsync(string? name = null) =>
+        NeuAsync("/api/kunden", new KundeEingabe(name ?? Name("Kunde"), new(Kuerzel(), Rechnungsverfahren: Rechnungsverfahren.Papier)));
+
+    [Fact]
+    public async Task Auftrag_mit_Status_und_Positionen()
+    {
+        const string Pfad = "/api/auftraege";
+        async Task<AuftragDto> SatzAsync(int id) => (await _http.GetFromJsonAsync<List<AuftragDto>>(Pfad))!.Single(a => a.Id == id);
+        async Task<List<AuftragPosDto>> PositionenAsync(int id) => (await _http.GetFromJsonAsync<AuftragDetail>($"{Pfad}/{id}"))!.Positionen;
+        var kundeName = Name("Kunde");
+        var kunde = await KundeAsync(kundeName);
+        await AbgelehntAsync(Pfad, null, new AuftragEingabe(999999), "Kunden wählen");
+        var id = await NeuAsync(Pfad, new AuftragEingabe(kunde));
+        var zweiter = await NeuAsync(Pfad, new AuftragEingabe(kunde, AuftragStatus.Angeboten));
+        var neu = await SatzAsync(id);
+        Assert.Equal((kundeName, AuftragStatus.Beauftragt, 0), (neu.Kunde, neu.Status, neu.Positionen));
+        Assert.True((await SatzAsync(zweiter)).Nummer > neu.Nummer);
+
+        // Nur ein Statuswechsel setzt den Zeitpunkt neu.
+        await AendernAsync($"{Pfad}/{id}", new AuftragEingabe(kunde, AuftragStatus.Beauftragt, "4711", new(2026, 12, 1), " eilig "));
+        var geaendert = await SatzAsync(id);
+        Assert.Equal((neu.StatusSeit, "4711", new DateOnly(2026, 12, 1), "eilig"), (geaendert.StatusSeit, geaendert.KundenAuftragNr, geaendert.Auftragseingang, geaendert.Bemerkung));
+        await AendernAsync($"{Pfad}/{id}", new AuftragEingabe(kunde, AuftragStatus.InArbeit));
+        Assert.True((await SatzAsync(id)).StatusSeit > neu.StatusSeit);
+
+        var leistung = await NeuAsync("/api/leistungen", new LeistungEingabe(Name("L"), 1, 195));
+        await AbgelehntAsync($"{Pfad}/{id}/positionen", null, new AuftragPosEingabe(leistung, 0), "größer als 0");
+        await AbgelehntAsync($"{Pfad}/{id}/positionen", null, new AuftragPosEingabe(leistung, 1, 1.234m), "Nachkommastellen");
+        await AbgelehntAsync($"{Pfad}/{id}/positionen", null, new AuftragPosEingabe(999999, 1), "Leistung wählen");
+        var erste = await NeuAsync($"{Pfad}/{id}/positionen", new AuftragPosEingabe(leistung, 4, KundenPosition: "10"));
+        var zweite = await NeuAsync($"{Pfad}/{id}/positionen", new AuftragPosEingabe(leistung, 1.5m, 100));
+        // Eine spätere Preisänderung an der Leistung wirkt nicht auf den Auftrag.
+        await AendernAsync($"/api/leistungen/{leistung}", new LeistungEingabe(Name("L"), 1, 250));
+        Assert.Equal([(erste, 4m, 195m, "10"), (zweite, 1.5m, 100m, null)], (await PositionenAsync(id)).Select(p => (p.Id, p.Menge, p.Preis, p.KundenPosition)));
+        await AendernAsync($"{Pfad}/{id}/positionen/{erste}", new AuftragPosEingabe(leistung, 4, 195, "10", true));
+        Assert.Equal((2, 1), ((await SatzAsync(id)).Positionen, (await SatzAsync(id)).Erledigt));
+        Assert.Equal(HttpStatusCode.NotFound, (await _http.PutAsJsonAsync($"{Pfad}/{zweiter}/positionen/{erste}", new AuftragPosEingabe(leistung, 1))).StatusCode);
+
+        // Abgeschlossen sind die Positionen gesperrt, nach dem Zurücksetzen nicht mehr.
+        await AendernAsync($"{Pfad}/{id}", new AuftragEingabe(kunde, AuftragStatus.Abgerechnet));
+        await AbgelehntAsync($"{Pfad}/{id}/positionen", null, new AuftragPosEingabe(leistung, 1), "abgeschlossen");
+        await AbgelehntAsync($"{Pfad}/{id}/positionen", zweite, new AuftragPosEingabe(leistung, 1), "abgeschlossen");
+        Assert.Equal(HttpStatusCode.Conflict, (await _http.DeleteAsync($"{Pfad}/{id}/positionen/{zweite}")).StatusCode);
+        await AendernAsync($"{Pfad}/{id}", new AuftragEingabe(kunde, AuftragStatus.InArbeit));
+        Assert.Equal(HttpStatusCode.NoContent, (await _http.DeleteAsync($"{Pfad}/{id}/positionen/{zweite}")).StatusCode);
+        Assert.Equal([erste], (await PositionenAsync(id)).Select(p => p.Id));
+        foreach (var pfad in new[] { $"{Pfad}/999999", $"{Pfad}/999999/verfuegbarkeit" })
+            Assert.Equal(HttpStatusCode.NotFound, (await _http.GetAsync(pfad)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _http.PostAsJsonAsync($"{Pfad}/999999/positionen", new AuftragPosEingabe(leistung, 1))).StatusCode);
+
+        var upload = await _http.PostAsync($"{Pfad}/{id}/dokumente?art=Pdf&name=Bestellung", new ByteArrayContent([.. "%PDF-1.7"u8]));
+        Assert.Equal(HttpStatusCode.Created, upload.StatusCode);
+        Assert.Equal("Bestellung", Assert.Single((await _http.GetFromJsonAsync<AuftragDetail>($"{Pfad}/{id}"))!.Dokumente).Name);
+        Assert.Empty((await _http.GetFromJsonAsync<AuftragDetail>($"{Pfad}/{zweiter}"))!.Dokumente);
+    }
+
+    [Fact]
+    public async Task Auftraege_gleichzeitig_anlegen_vergibt_jede_Nummer_einmal()
+    {
+        var kunde = await KundeAsync();
+        var ids = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => NeuAsync("/api/auftraege", new AuftragEingabe(kunde))));
+        var nummern = (await _http.GetFromJsonAsync<List<AuftragDto>>("/api/auftraege"))!.Where(a => ids.Contains(a.Id)).Select(a => a.Nummer);
+        Assert.Equal(8, nummern.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task Auftragsbedarf_zaehlt_offene_Positionen_zusammen()
+    {
+        var (teil, variantenteil) = (await TeilAsync(), await TeilAsync());
+        await ZugangAsync(teil, await LagerortAsync(), 10);
+        async Task<int> LeistungAsync(decimal menge, string? name = null)
+        {
+            var liste = await NeuAsync("/api/stuecklisten", new StuecklisteEingabe(Name("SL")));
+            await NeuAsync($"/api/stuecklisten/{liste}/positionen", new PositionEingabe(teil, menge, "C1"));
+            await NeuAsync($"/api/stuecklisten/{liste}/positionen", new PositionEingabe(variantenteil, 1, "C2", "Lüfter defekt"));
+            return await NeuAsync("/api/leistungen", new LeistungEingabe(name ?? Name("L"), 1, 10, StuecklisteId: liste));
+        }
+        var (erste, zweite, ohneName) = (await LeistungAsync(2), await LeistungAsync(1), Name("Ohne"));
+        var ohne = await NeuAsync("/api/leistungen", new LeistungEingabe(ohneName, 1, 10));
+        var id = await NeuAsync("/api/auftraege", new AuftragEingabe(await KundeAsync()));
+        Task PosAsync(int leistung, decimal menge, bool erledigt = false) => NeuAsync($"/api/auftraege/{id}/positionen", new AuftragPosEingabe(leistung, menge, ErledigtKz: erledigt));
+        await PosAsync(erste, 4);
+        await PosAsync(zweite, 3);
+        await PosAsync(erste, 100, true);
+        await PosAsync(ohne, 1);
+        var bedarf = (await _http.GetFromJsonAsync<AuftragBedarf>($"/api/auftraege/{id}/verfuegbarkeit"))!;
+        var zeile = Assert.Single(bedarf.Teile);
+        Assert.Equal((teil, 11m, 10m, 1m), (zeile.TeilId, zeile.Benoetigt, zeile.Bestand, zeile.Fehlt));
+        Assert.Equal([ohneName], bedarf.OhneStueckliste);
     }
 
     [Fact]

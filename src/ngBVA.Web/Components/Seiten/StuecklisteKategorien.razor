@@ -1,14 +1,20 @@
 @page "/stammdaten/stuecklisten-kategorien"
 @inject ServiceClient Client
 
-<StammListe T="StammDto" Spalten="_spalten" Titel="Stücklisten-Kategorien" NeuText="Neue Kategorie" SuchText="x => x.Bezeichnung" IstAktiv="x => x.AktivKz"
-            Laden="@(inaktive => Client.HolenAsync<List<StammDto>>($"api/stuecklistenkategorien?auchInaktive={inaktive}"))">
-    <Dialog Context="d"><StuecklisteKategorieDialog Satz="d.Satz" Geschlossen="d.Geschlossen" /></Dialog>
+<StammListe T="StuecklisteKategorieKnoten" Spalten="_spalten" Ordnen="Ordnen" Titel="Stücklisten-Kategorien" NeuText="Neue Kategorie" SuchText="x => x.Kategorie.Bezeichnung" IstAktiv="x => x.Kategorie.AktivKz" Laden="LadenAsync">
+    <Dialog Context="d"><StuecklisteKategorieDialog Satz="d.Satz?.Kategorie" Geschlossen="d.Geschlossen" /></Dialog>
 </StammListe>
 
 @code {
-    private static readonly Spalte<StammDto>[] _spalten =
+    private static readonly Spalte<StuecklisteKategorieKnoten>[] _spalten =
     [
-        new("Bezeichnung", x => x.Bezeichnung),
+        new("Bezeichnung", x => x.Eingerueckt),
     ];
+
+    private async Task<List<StuecklisteKategorieKnoten>> LadenAsync(bool auchInaktive) =>
+        StuecklisteKategorieBaum.Sortieren(await Client.HolenAsync<List<StuecklisteKategorieDto>>($"api/stuecklistenkategorien?auchInaktive={auchInaktive}"));
+
+    // Der Baum bleibt erhalten, sortiert wird innerhalb jeder Ebene.
+    private static List<StuecklisteKategorieKnoten> Ordnen(List<StuecklisteKategorieKnoten> knoten, bool absteigend) =>
+        StuecklisteKategorieBaum.Sortieren(knoten.ConvertAll(k => k.Kategorie), absteigend);
 }

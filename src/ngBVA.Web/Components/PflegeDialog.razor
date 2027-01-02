@@ -3,7 +3,7 @@
 
 <dialog @ref="_dialog" class="es-dialog @(Breit ? "es-dialog-wide" : null)" aria-labelledby="dialog-titel"
         @oncancel="AbbrechenAsync" @oncancel:preventDefault @onclose="AbbrechenAsync">
-    <form class="es-dialog-layout" @onsubmit="SpeichernAsync" @onsubmit:preventDefault>
+    <form class="es-dialog-layout" @onsubmit="() => BeiEnter is null ? SpeichernAsync() : BeiEnter()" @onsubmit:preventDefault>
         <h2 class="es-dialog-header" id="dialog-titel">@Titel</h2>
         <div class="es-dialog-body">
             @if (_fehler is not null)
@@ -23,7 +23,7 @@
             <button type="button" class="es-button" data-aktion="abbrechen" @onclick="AbbrechenAsync">@(Speichern is null ? "Schließen" : "Abbrechen")</button>
             @if (Speichern is not null)
             {
-                <button type="submit" class="es-button es-button-primary" disabled="@(!_geladen || _laeuft || Gesperrt)">@SpeichernText</button>
+                <button type="@(BeiEnter is null ? "submit" : "button")" class="es-button es-button-primary" data-aktion="dialog-speichern" disabled="@(!_geladen || _laeuft || Gesperrt)" @onclick="() => BeiEnter is null ? Task.CompletedTask : SpeichernAsync()">@SpeichernText</button>
             }
         </div>
     </form>
@@ -44,6 +44,8 @@
     [Parameter] public Func<Task>? Laden { get; set; }
     /// <summary>Ohne diese Aktion zeigt der Dialog nur etwas an.</summary>
     [Parameter] public Func<Task>? Speichern { get; set; }
+    /// <summary>Ersetzt bei Enter das Speichern, z.B. zum Scannen. Der Inhalt braucht dafür einen eigenen Knopf zum Absenden.</summary>
+    [Parameter] public Func<Task>? BeiEnter { get; set; }
     /// <summary>Speichern ist mit den aktuellen Angaben nicht möglich.</summary>
     [Parameter] public bool Gesperrt { get; set; }
     [Parameter] public EventCallback Geschlossen { get; set; }

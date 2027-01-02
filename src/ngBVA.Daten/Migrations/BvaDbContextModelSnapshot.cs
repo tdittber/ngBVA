@@ -22,6 +22,152 @@ namespace ngBVA.Daten.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.AufAuftrag", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateOnly>("Anlagedatum")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("Auftragseingang")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Bemerkung")
+                        .HasColumnType("text");
+
+                    b.Property<int>("KundeId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("KundenAuftragNr")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Nummer")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("StatusSeit")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("KundeId");
+
+                    b.HasIndex("Nummer")
+                        .IsUnique();
+
+                    b.ToTable("aufAuftrag");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.AufAuftragPos", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AuftragId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("ErledigtKz")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("KundenPosition")
+                        .HasColumnType("text");
+
+                    b.Property<int>("LeistungId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("Menge")
+                        .HasPrecision(12, 3)
+                        .HasColumnType("numeric(12,3)");
+
+                    b.Property<decimal>("Preis")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<int>("Reihenfolge")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AuftragId");
+
+                    b.HasIndex("LeistungId");
+
+                    b.ToTable("aufAuftragPos", t =>
+                        {
+                            t.HasCheckConstraint("CK_aufAuftragPos_Werte", "\"Menge\" > 0 AND \"Preis\" >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.AufKunde", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("AktivKz")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Anmerkung")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Ansprechpartner")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Kuerzel")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Lieferanschrift")
+                        .HasColumnType("text");
+
+                    b.Property<string>("LieferantenNr")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("ParentId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RechnungEmail")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Rechnungsanschrift")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("Rechnungsverfahren")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("UstId")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Kuerzel")
+                        .IsUnique();
+
+                    b.HasIndex("ParentId", "Name")
+                        .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("ParentId", "Name"), false);
+
+                    b.ToTable("aufKunde", t =>
+                        {
+                            t.HasCheckConstraint("CK_aufKunde_Oberster", "\"ParentId\" IS NOT NULL OR (\"Kuerzel\" IS NOT NULL AND \"Rechnungsverfahren\" IS NOT NULL)");
+                        });
+                });
+
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.AufLeistung", b =>
                 {
                     b.Property<int>("Id")
@@ -39,6 +185,9 @@ namespace ngBVA.Daten.Migrations
 
                     b.Property<int>("KategorieId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Kuerzel")
+                        .HasColumnType("text");
 
                     b.Property<string>("Lieferscheintext")
                         .HasColumnType("text");
@@ -287,6 +436,181 @@ namespace ngBVA.Daten.Migrations
                             KopfErsteSeiteKz = false,
                             KopfMitte = "{Titel}",
                             KopfRechts = "{Datum}"
+                        });
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.LblKomponente", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("AuftragPosId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("ErfasstAm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kennung")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("KlaerungKz")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("KundeId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Nummer")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Seriennummer")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AuftragPosId");
+
+                    b.HasIndex("Kennung")
+                        .IsUnique();
+
+                    b.HasIndex("KundeId");
+
+                    b.HasIndex("Nummer")
+                        .IsUnique();
+
+                    b.ToTable("lblKomponente");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.LblPruefplan", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("EingangspruefungKz")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("GeaendertAm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("GeaendertVon")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("LeistungId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LeistungId")
+                        .IsUnique();
+
+                    b.ToTable("lblPruefplan");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.LblPruefschritt", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("AktivKz")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Art")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Bezeichnung")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("EinheitId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("ObereGrenze")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("PruefplanId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Reihenfolge")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("UntereGrenze")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("Vorgabe")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EinheitId");
+
+                    b.HasIndex("PruefplanId");
+
+                    b.ToTable("lblPruefschritt", t =>
+                        {
+                            t.HasCheckConstraint("CK_lblPruefschritt_Art", "(\"Art\" = 1 AND num_nonnulls(\"UntereGrenze\", \"ObereGrenze\", \"EinheitId\") = 0) OR (\"Art\" = 2 AND \"EinheitId\" IS NOT NULL AND num_nonnulls(\"UntereGrenze\", \"ObereGrenze\") > 0 AND (\"UntereGrenze\" <= \"ObereGrenze\") IS NOT FALSE)");
+                        });
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.LblVorgang", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("AuftragPosId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Benutzer")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Beschreibung")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Fehlerbeschreibung")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("Garantie")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("KomponenteId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("Pruefstatus")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Vorgangsart")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("Zeitpunkt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AuftragPosId");
+
+                    b.HasIndex("KomponenteId");
+
+                    b.ToTable("lblVorgang", t =>
+                        {
+                            t.HasCheckConstraint("CK_lblVorgang_Auftrag", "\"Vorgangsart\" IN (2, 3, 5) OR \"AuftragPosId\" IS NOT NULL");
+
+                            t.HasCheckConstraint("CK_lblVorgang_Eingang", "\"Vorgangsart\" = 1 OR (\"Garantie\" IS NULL AND \"Fehlerbeschreibung\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_lblVorgang_Pruefung", "(\"Vorgangsart\" = 3) = (\"Pruefstatus\" IS NOT NULL)");
                         });
                 });
 
@@ -645,10 +969,15 @@ namespace ngBVA.Daten.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("ParentId")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
-                    b.HasIndex("Bezeichnung")
+                    b.HasIndex("ParentId", "Bezeichnung")
                         .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("ParentId", "Bezeichnung"), false);
 
                     b.ToTable("teiStuecklisteKategorie");
                 });
@@ -773,6 +1102,46 @@ namespace ngBVA.Daten.Migrations
                         });
                 });
 
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.AufAuftrag", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.AufKunde", "Kunde")
+                        .WithMany()
+                        .HasForeignKey("KundeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Kunde");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.AufAuftragPos", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.AufAuftrag", "Auftrag")
+                        .WithMany("Positionen")
+                        .HasForeignKey("AuftragId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ngBVA.Daten.Entitaeten.AufLeistung", "Leistung")
+                        .WithMany()
+                        .HasForeignKey("LeistungId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Auftrag");
+
+                    b.Navigation("Leistung");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.AufKunde", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.AufKunde", "Parent")
+                        .WithMany()
+                        .HasForeignKey("ParentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Parent");
+                });
+
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.AufLeistung", b =>
                 {
                     b.HasOne("ngBVA.Daten.Entitaeten.AufLeistungKategorie", "Kategorie")
@@ -821,6 +1190,71 @@ namespace ngBVA.Daten.Migrations
                         .IsRequired();
 
                     b.Navigation("Art");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.LblKomponente", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.AufAuftragPos", "AuftragPos")
+                        .WithMany()
+                        .HasForeignKey("AuftragPosId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ngBVA.Daten.Entitaeten.AufKunde", "Kunde")
+                        .WithMany()
+                        .HasForeignKey("KundeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("AuftragPos");
+
+                    b.Navigation("Kunde");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.LblPruefplan", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.AufLeistung", "Leistung")
+                        .WithMany()
+                        .HasForeignKey("LeistungId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Leistung");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.LblPruefschritt", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.TeiEinheit", "Einheit")
+                        .WithMany()
+                        .HasForeignKey("EinheitId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ngBVA.Daten.Entitaeten.LblPruefplan", "Pruefplan")
+                        .WithMany("Schritte")
+                        .HasForeignKey("PruefplanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Einheit");
+
+                    b.Navigation("Pruefplan");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.LblVorgang", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.AufAuftragPos", "AuftragPos")
+                        .WithMany()
+                        .HasForeignKey("AuftragPosId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ngBVA.Daten.Entitaeten.LblKomponente", "Komponente")
+                        .WithMany("Vorgaenge")
+                        .HasForeignKey("KomponenteId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("AuftragPos");
+
+                    b.Navigation("Komponente");
                 });
 
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiBuchung", b =>
@@ -956,6 +1390,16 @@ namespace ngBVA.Daten.Migrations
                     b.Navigation("Kategorie");
                 });
 
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiStuecklisteKategorie", b =>
+                {
+                    b.HasOne("ngBVA.Daten.Entitaeten.TeiStuecklisteKategorie", "Parent")
+                        .WithMany()
+                        .HasForeignKey("ParentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Parent");
+                });
+
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiStuecklistePos", b =>
                 {
                     b.HasOne("ngBVA.Daten.Entitaeten.TeiStueckliste", "Stueckliste")
@@ -1026,9 +1470,24 @@ namespace ngBVA.Daten.Migrations
                     b.Navigation("Teil");
                 });
 
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.AufAuftrag", b =>
+                {
+                    b.Navigation("Positionen");
+                });
+
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.DokDokument", b =>
                 {
                     b.Navigation("Zuordnungen");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.LblKomponente", b =>
+                {
+                    b.Navigation("Vorgaenge");
+                });
+
+            modelBuilder.Entity("ngBVA.Daten.Entitaeten.LblPruefplan", b =>
+                {
+                    b.Navigation("Schritte");
                 });
 
             modelBuilder.Entity("ngBVA.Daten.Entitaeten.TeiEinheitKatalog", b =>

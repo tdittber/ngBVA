@@ -4,9 +4,9 @@
 <section class="app-detail app-stueckliste" aria-label="@Titel">
     <div class="app-detail-kopf">
         <h2 class="es-section-title">@Titel</h2>
-        @if (Satz is not null)
-        {
-            <div class="app-kartenaktionen app-rechts">
+        <div class="app-kartenaktionen app-rechts">
+            @if (Satz is not null)
+            {
                 <button type="button" class="es-button es-button-compact" data-aktion="pruefen" disabled="@(_positionen is not { Count: > 0 })" @onclick="() => Oeffnen(Fenster.Pruefen)">Prüfen</button>
                 <button type="button" class="es-button es-button-compact" data-aktion="ausbuchen" disabled="@(_positionen is not { Count: > 0 } || !Satz.AktivKz)" @onclick="() => Oeffnen(Fenster.Ausbuchen)">Ausbuchen</button>
                 @if (_positionen is { Count: > 0 })
@@ -17,8 +17,9 @@
                 {
                     <button type="button" class="es-button es-button-compact" data-aktion="drucken" disabled>Drucken</button>
                 }
-            </div>
-        }
+            }
+            <SpeichernKnopf Formular="stueckliste-kopf" Neu="Satz is null" Offen="_aenderung.Offen(Stand)" Laeuft="_laeuft" />
+        </div>
     </div>
     @if (_fehler is not null)
     {
@@ -26,23 +27,22 @@
     }
     else if (_meldung is not null)
     {
-        <div class="es-success-bar" role="status">@_meldung</div>
+        <div class="es-success-bar app-einblendung" role="status">@_meldung</div>
     }
-    <form class="app-eingabezeile" data-bereich="kopf" @onsubmit="() => AusfuehrenAsync(KopfSpeichernAsync)" @onsubmit:preventDefault>
+    <form id="stueckliste-kopf" class="app-eingabezeile" data-bereich="kopf" @onsubmit="() => AusfuehrenAsync(KopfSpeichernAsync)" @onsubmit:preventDefault @oninput="_aenderung.Getippt" @onfocusout="_aenderung.Verlassen">
         <label class="es-field"><span class="es-label">Bezeichnung</span><input class="es-input" name="bezeichnung" required @ref="_bezeichnungFeld" @bind="_bezeichnung" /></label>
         <label class="es-field"><span class="es-label">Beschreibung</span><input class="es-input" name="beschreibung" @bind="_beschreibung" /></label>
         <label class="es-field">
             <span class="es-label">Kategorie</span>
             <select class="es-input" name="kategorie" @bind="_kategorieId">
                 <option value="">Keine</option>
-                @foreach (var kategorie in Kategorien.Where(k => k.AktivKz || k.Id == Satz?.KategorieId))
+                @foreach (var knoten in StuecklisteKategorieBaum.Sortieren(Kategorien.FindAll(k => k.AktivKz || k.Id == Satz?.KategorieId)))
                 {
-                    <option value="@kategorie.Id">@kategorie.Bezeichnung</option>
+                    <option value="@knoten.Kategorie.Id">@knoten.Eingerueckt</option>
                 }
             </select>
         </label>
         <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
-        <button type="submit" class="es-button" data-aktion="speichern" disabled="@_laeuft">@(Satz is null ? "Anlegen" : "Speichern")</button>
     </form>
     @if (Satz is null)
     {
@@ -123,26 +123,30 @@ else if (_fenster is Fenster.Pruefen or Fenster.Ausbuchen)
     private string? _position;
     private string? _variante;
 
+    private readonly Aenderung _aenderung = new();
     private Fenster? _fenster;
     private string? _fehler;
     private string? _meldung;
     private bool _laeuft;
 
     [Parameter] public StuecklisteDto? Satz { get; set; }
-    [Parameter, EditorRequired] public List<StammDto> Kategorien { get; set; } = [];
+    [Parameter, EditorRequired] public List<StuecklisteKategorieDto> Kategorien { get; set; } = [];
     /// <summary>Stückliste oder Positionen wurden gespeichert. Liefert die Id der Stückliste.</summary>
     [Parameter] public EventCallback<int> Geaendert { get; set; }
 
     private string Titel => Satz is null ? "Neue Stückliste" : $"{Satz.Id} · {Satz.Bezeichnung}";
+    private ITuple Stand => (_bezeichnung, _beschreibung, _kategorieId, _aktiv);
     private PositionDto? Gewaehlt => _positionen?.Find(p => p.Id == _posId);
     private List<string> Varianten => [.. (_positionen ?? []).Select(p => p.Variante).OfType<string>().Distinct().Order(StringComparer.CurrentCultureIgnoreCase)];
 
     // Nur einmal: Beim Neuladen der Liste sollen noch nicht gespeicherte Eingaben stehen bleiben.
     protected override async Task OnInitializedAsync()
     {
+        _aenderung.Merken(Stand);
         if (Satz is null)
             return;
         (_bezeichnung, _beschreibung, _kategorieId, _aktiv) = (Satz.Bezeichnung, Satz.Beschreibung, Satz.KategorieId, Satz.AktivKz);
+        _aenderung.Merken(Stand);
         await AusfuehrenAsync(PositionenLadenAsync);
     }
 
@@ -175,7 +179,9 @@ else if (_fenster is Fenster.Pruefen or Fenster.Ausbuchen)
 
     private async Task KopfSpeichernAsync()
     {
+        var stand = Stand;
         var id = await Client.SpeichernAsync("api/stuecklisten", Satz?.Id, new StuecklisteEingabe(_bezeichnung, _beschreibung, _aktiv, _kategorieId));
+        _aenderung.Merken(stand);
         if (Satz is not null)
             _meldung = "Gespeichert.";
         await Geaendert.InvokeAsync(id);

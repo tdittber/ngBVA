@@ -4,8 +4,8 @@ using Microsoft.Extensions.Logging;
 
 namespace ngBVA.Druck;
 
-/// <summary>HTML für Inhalt, Kopf und Fuß, dazu der Platz für Kopf und Fuß in mm.</summary>
-public record DruckHtml(string Inhalt, string Kopf, string Fuss, decimal RandOben, decimal RandUnten);
+/// <summary>HTML für Inhalt, Kopf und Fuß, dazu die Seitenränder in mm. Kopf und Fuß können fehlen.</summary>
+public record DruckHtml(string Inhalt, string? Kopf, string? Fuss, decimal RandOben, decimal RandUnten, decimal RandSeiten = 15);
 
 /// <summary>Angaben für die Platzhalter.</summary>
 public record DruckAngaben(string Titel, string Bezeichnung, DateTime Utc);
@@ -51,6 +51,15 @@ public class Vorlagen(IServiceProvider dienste, ILoggerFactory protokoll)
             await Rand(kopf, true), await Rand(fuss, false),
             layout.KopfErsteSeiteKz ? Zuschlag : Zuschlag + Math.Max(Hoehe(kopf.Links) + (logo is null ? 0 : LogoHoehe), Math.Max(Hoehe(kopf.Mitte), Hoehe(kopf.Rechts))),
             Zuschlag + Math.Max(Hoehe(fuss.Links), Math.Max(Hoehe(fuss.Mitte), Hoehe(fuss.Rechts))));
+    }
+
+    /// <summary>Nur der Inhalt auf dem ganzen Blatt, ohne Layout und Ränder.</summary>
+    public async Task<DruckHtml> OhneRahmenAsync<TInhalt>(string titel, Dictionary<string, object> parameter) where TInhalt : IComponent
+    {
+        await using var renderer = new HtmlRenderer(dienste, protokoll);
+        var werte = new Dictionary<string, object?> { [nameof(Grundseite.Titel)] = titel, [nameof(Grundseite.Inhalt)] = typeof(TInhalt), [nameof(Grundseite.Parameter)] = parameter };
+        var inhalt = await renderer.Dispatcher.InvokeAsync(async () => (await renderer.RenderComponentAsync<Grundseite>(ParameterView.FromDictionary(werte))).ToHtmlString());
+        return new(inhalt, null, null, 0, 0, 0);
     }
 
     /// <summary>Ersetzt alles außer {Seite} und {Seiten}. In einem Durchgang, damit Klammern in einer Bezeichnung Text bleiben.</summary>

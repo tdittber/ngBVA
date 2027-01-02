@@ -31,7 +31,9 @@ public record LieferantDto(int Id, string Name, string? Kontaktdaten, bool Aktiv
 public record LieferantTeilEingabe(int LieferantId, string? Artikelnummer, decimal Einzelpreis);
 
 public record StuecklisteEingabe(string Bezeichnung, string? Beschreibung = null, bool? AktivKz = null, int? KategorieId = null);
-/// <summary>GeaendertAm ist in UTC und auch bei Änderungen an Positionen gesetzt.</summary>
+public record StuecklisteKategorieEingabe(string Bezeichnung, int? ParentId = null, bool? AktivKz = null);
+public record StuecklisteKategorieDto(int Id, string Bezeichnung, int? ParentId, bool AktivKz);
+/// <summary>Kategorie ist der ganze Pfad, z.B. Reparatur / SMT. GeaendertAm ist in UTC und auch bei Änderungen an Positionen gesetzt.</summary>
 public record StuecklisteDto(int Id, string Bezeichnung, string? Beschreibung, bool AktivKz, int? KategorieId = null, string? Kategorie = null, DateTime? GeaendertAm = null);
 /// <summary>Ohne Variante wird das Teil immer benötigt, sonst nur bei dieser Variante.</summary>
 public record PositionEingabe(int TeilId, decimal Menge, string? Position = null, string? Variante = null);

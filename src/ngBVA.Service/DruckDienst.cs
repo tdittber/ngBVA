@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Components;
-using Microsoft.EntityFrameworkCore;
 using ngBVA.Daten;
 using ngBVA.Daten.Dienste;
 using ngBVA.Druck;
@@ -7,13 +6,13 @@ using ngBVA.Druck;
 namespace ngBVA.Service;
 
 /// <summary>Stellt die Daten druckbarer Dokumente zusammen und erzeugt das PDF. Null, wenn es den Datensatz nicht gibt.</summary>
-public class DruckDienst(BvaDbContext db, StuecklisteDienst stuecklisten, LeistungDienst leistungen, DrucklayoutDienst layouts, DokumentDienst dokumente, Vorlagen vorlagen, GotenbergClient gotenberg)
+public class DruckDienst(StuecklisteDienst stuecklisten, LeistungDienst leistungen, DrucklayoutDienst layouts, DokumentDienst dokumente, LebenslaufDienst lebenslaeufe, Vorlagen vorlagen, GotenbergClient gotenberg)
 {
     public record Pdf(byte[] Inhalt, string Name);
 
     public async Task<Pdf?> StuecklisteAsync(int id, CancellationToken ct = default)
     {
-        var kopf = await db.Stuecklisten.Where(s => s.Id == id).Select(Endpunkte.StuecklisteDto).SingleOrDefaultAsync(ct);
+        var kopf = await stuecklisten.HolenAsync(id, ct);
         if (kopf is null)
             return null;
         var positionen = await stuecklisten.DruckpositionenAsync(id, ct);
@@ -30,6 +29,16 @@ public class DruckDienst(BvaDbContext db, StuecklisteDienst stuecklisten, Leistu
         if (positionen.Count == 0)
             throw new RegelverletzungException("Für diese Auswahl gibt es keine aktiven Leistungen.");
         return await PreislisteAsync(kategorie ?? "", positionen, await layouts.FuerAsync(DruckDokument.Preisliste, ct), ct);
+    }
+
+    /// <summary>Codes aller Komponenten eines Auftrags oder einzelner Lebensläufe, zum Aufkleben.</summary>
+    public async Task<Pdf> CodesAsync(int? auftragId, int[] ids, CancellationToken ct = default)
+    {
+        var kennungen = await lebenslaeufe.KennungenAsync(auftragId, ids, ct);
+        if (kennungen.Count == 0)
+            throw new RegelverletzungException("Hier gibt es noch keine Codes.");
+        var titel = kennungen.Count == 1 ? $"Code {kennungen[0]}" : "Codes";
+        return new(await gotenberg.AlsPdfAsync(await vorlagen.OhneRahmenAsync<CodesInhalt>(titel, new() { [nameof(CodesInhalt.Kennungen)] = kennungen }), ct), $"{titel}.pdf");
     }
 
     /// <summary>Beispiel mit erfundenen Daten, auch für inaktive Layouts.</summary>

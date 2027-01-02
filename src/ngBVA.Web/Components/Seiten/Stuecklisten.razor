@@ -4,11 +4,11 @@
 <StammListe @ref="_liste" T="StuecklisteDto" Spalten="_spalten" SpaltenSpeicher="stuecklisten" Titel="Stücklisten" NeuText="Neue Stückliste"
             SuchText='x => $"{x.Id} {x.Bezeichnung} {x.Beschreibung}"' IstAktiv="x => x.AktivKz" Schluessel="x => x.Id" Filter="Passt" Laden="LadenAsync">
     <Filterleiste>
-        <select class="es-input app-suche" name="kategorie-filter" aria-label="Kategorie" @bind="_kategorieId">
+        <select class="es-input app-suche" name="kategorie-filter" aria-label="Kategorie" value="@_kategorieId" @onchange="FilterGewechselt">
             <option value="">Alle Kategorien</option>
-            @foreach (var kategorie in _kategorien.Where(k => k.AktivKz || _benutzt.Contains(k.Id)))
+            @foreach (var knoten in _auswahl)
             {
-                <option value="@kategorie.Id">@kategorie.Bezeichnung</option>
+                <option value="@knoten.Kategorie.Id">@knoten.Eingerueckt</option>
             }
             <option value="@OhneKategorie">Ohne Kategorie</option>
         </select>
@@ -30,25 +30,35 @@
     ];
 
     private StammListe<StuecklisteDto> _liste = null!;
-    private List<StammDto> _kategorien = [];
-    private HashSet<int?> _benutzt = [];
+    private List<StuecklisteKategorieDto> _kategorien = [];
+    private List<StuecklisteKategorieKnoten> _auswahl = [];
     private int? _kategorieId;
+    private HashSet<int>? _erlaubt;
 
     private async Task<List<StuecklisteDto>> LadenAsync(bool auchInaktive)
     {
-        _kategorien = await Client.HolenAsync<List<StammDto>>("api/stuecklistenkategorien?auchInaktive=true");
+        _kategorien = await Client.HolenAsync<List<StuecklisteKategorieDto>>("api/stuecklistenkategorien?auchInaktive=true");
         var listen = await Client.HolenAsync<List<StuecklisteDto>>($"api/stuecklisten?auchInaktive={auchInaktive}");
-        _benutzt = [.. listen.Select(l => l.KategorieId)];
+        // Inaktive Kategorien nur, solange es dort noch angezeigte Stücklisten gibt.
+        var benutzt = listen.Select(l => l.KategorieId).ToHashSet();
+        _auswahl = StuecklisteKategorieBaum.Sortieren(_kategorien.FindAll(k => k.AktivKz || benutzt.Contains(k.Id) || k.Id == _kategorieId));
+        Filtern(_kategorieId);
         StateHasChanged();
         return listen;
     }
 
-    private bool Passt(StuecklisteDto liste) => _kategorieId is null || (liste.KategorieId ?? OhneKategorie) == _kategorieId;
+    private void FilterGewechselt(ChangeEventArgs e) => Filtern(int.TryParse(e.Value?.ToString(), out var id) ? id : null);
+
+    // „Ohne Kategorie“ trifft nur sich selbst, eine Kategorie auch alle darunter.
+    private void Filtern(int? kategorieId) => (_kategorieId, _erlaubt) =
+        (kategorieId, kategorieId is { } id ? StuecklisteKategorieBaum.MitUntergeordneten(_kategorien, id) : null);
+
+    private bool Passt(StuecklisteDto liste) => _erlaubt?.Contains(liste.KategorieId ?? OhneKategorie) != false;
 
     // Die neue Stückliste soll sichtbar sein, auch wenn sie nicht zum Filter passt.
     private Task AngelegtAsync(int id)
     {
-        _kategorieId = null;
+        Filtern(null);
         return _liste.AktualisierenAsync(id);
     }
 }

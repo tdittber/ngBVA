@@ -1,0 +1,13 @@
+@* Knopf, der weitere Funktionen aufklappt. Der Inhalt besteht aus Knöpfen und Links. Nach einer Auswahl schließt es sich, siehe App.razor. *@
+
+<button type="button" class="es-button es-button-compact app-menueknopf" popovertarget="@Id" data-aktion="menue">
+    @Titel<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+</button>
+<div class="app-aufklappen app-menue" id="@Id" popover="auto" role="group" aria-label="@Titel">@ChildContent</div>
+
+@code {
+    /// <summary>Auf der Seite eindeutig.</summary>
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter] public string Titel { get; set; } = "Aktionen";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

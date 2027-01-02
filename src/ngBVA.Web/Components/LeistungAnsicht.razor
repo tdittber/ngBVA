@@ -2,16 +2,21 @@
 @inject ServiceClient Client
 
 <section class="app-detail app-leistung" aria-label="@Titel">
-    <h2 class="es-section-title">@Titel</h2>
+    <div class="app-detail-kopf">
+        <h2 class="es-section-title">@Titel</h2>
+        <div class="app-kartenaktionen app-rechts">
+            <SpeichernKnopf Formular="leistung-felder" Neu="Satz is null" Offen="_aenderung.Offen(Stand)" Laeuft="_laeuft" />
+        </div>
+    </div>
     @if (_fehler is not null)
     {
         <div class="es-error-bar" role="alert">@_fehler</div>
     }
     else if (_gespeichert)
     {
-        <div class="es-success-bar" role="status">Gespeichert.</div>
+        <div class="es-success-bar app-einblendung" role="status">Gespeichert.</div>
     }
-    <form class="app-leistungsfelder" data-bereich="leistung" @onsubmit="SpeichernAsync" @onsubmit:preventDefault>
+    <form id="leistung-felder" class="app-leistungsfelder" data-bereich="leistung" @onsubmit="SpeichernAsync" @onsubmit:preventDefault @oninput="_aenderung.Getippt" @onfocusout="_aenderung.Verlassen">
         <label class="es-field"><span class="es-label">Bezeichnung</span><input class="es-input" name="bezeichnung" required @ref="_bezeichnungFeld" @bind="_bezeichnung" /></label>
         <label class="es-field">
             <span class="es-label">Kategorie</span>
@@ -28,6 +33,10 @@
         <label class="es-field"><span class="es-label">Rechnungstext</span><textarea class="es-input" name="rechnungstext" rows="2" placeholder="leer = Bezeichnung" @bind="_rechnungstext"></textarea></label>
         <label class="es-field"><span class="es-label">Lieferscheintext</span><textarea class="es-input" name="lieferscheintext" rows="2" placeholder="leer = Bezeichnung" @bind="_lieferscheintext"></textarea></label>
         @* Ein ausgefülltes Feld bleibt nach einem Wechsel der Kategorie sichtbar, damit es sich leeren lässt. *@
+        @if (Art is { } k && LeistungRegeln.MitKuerzel(k) || !string.IsNullOrWhiteSpace(_kuerzel))
+        {
+            <label class="es-field"><span class="es-label">Kürzel für die Kennung</span><input class="es-input" name="kuerzel" placeholder="A–Z und 0–9, z.B. 8AT16" @bind="_kuerzel" /></label>
+        }
         @if (Art is { } a && LeistungRegeln.MitReparaturText(a) || !string.IsNullOrWhiteSpace(_reparaturText))
         {
             <label class="es-field"><span class="es-label">Reparatur-Text (Beschreibung auf der Preisliste)</span><textarea class="es-input" name="reparaturtext" rows="3" @bind="_reparaturText"></textarea></label>
@@ -45,10 +54,10 @@
                 </select>
             </label>
         }
-        <div class="app-leistungsaktion">
-            <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
-            <button type="submit" class="es-button" data-aktion="speichern" disabled="@_laeuft">@(Satz is null ? "Anlegen" : "Speichern")</button>
-        </div>
+        @if (Satz is not null)
+        {
+            <div class="app-volle-breite"><AktivFeld Sichtbar="true" @bind-Aktiv="_aktiv" /></div>
+        }
     </form>
 </section>
 
@@ -61,8 +70,10 @@
     private string? _rechnungstext;
     private string? _lieferscheintext;
     private string? _reparaturText;
+    private string? _kuerzel;
     private int? _stuecklisteId;
     private bool _aktiv = true;
+    private readonly Aenderung _aenderung = new();
     private string? _fehler;
     private bool _gespeichert;
     private bool _laeuft;
@@ -76,16 +87,19 @@
     [Parameter] public EventCallback<int> Geaendert { get; set; }
 
     private string Titel => Satz is null ? "Neue Leistung" : $"{Satz.Id} · {Satz.Bezeichnung}";
+    private ITuple Stand => (_bezeichnung, _kategorieId, _preis, _reihenfolge, _rechnungstext, _lieferscheintext, _reparaturText, _kuerzel, _stuecklisteId, _aktiv);
     private Leistungsart? Art => Kategorien.Find(k => k.Id == _kategorieId)?.Leistungsart;
 
     // Nur einmal: Beim Neuladen der Liste sollen noch nicht gespeicherte Eingaben stehen bleiben.
     protected override void OnInitialized()
     {
         _kategorieId = Satz?.KategorieId ?? KategorieId;
+        _aenderung.Merken(Stand);
         if (Satz is null)
             return;
-        (_bezeichnung, _preis, _reihenfolge, _aktiv) = (Satz.Bezeichnung, Satz.Preis, Satz.Reihenfolge, Satz.AktivKz);
+        (_bezeichnung, _preis, _reihenfolge, _kuerzel, _aktiv) = (Satz.Bezeichnung, Satz.Preis, Satz.Reihenfolge, Satz.Kuerzel, Satz.AktivKz);
         (_rechnungstext, _lieferscheintext, _reparaturText, _stuecklisteId) = (Satz.Rechnungstext, Satz.Lieferscheintext, Satz.ReparaturText, Satz.StuecklisteId);
+        _aenderung.Merken(Stand);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -105,9 +119,11 @@
                 throw new ServiceFehler("Bitte eine Kategorie wählen.");
             if (_preis is not { } preis)
                 throw new ServiceFehler("Bitte einen Preis eingeben.");
+            var stand = Stand;
             var id = await Client.SpeichernAsync("api/leistungen", Satz?.Id, new LeistungEingabe(_bezeichnung, kategorie, preis,
-                _rechnungstext, _lieferscheintext, _reparaturText, _stuecklisteId, _reihenfolge, _aktiv));
+                _rechnungstext, _lieferscheintext, _reparaturText, _stuecklisteId, _reihenfolge, _aktiv, _kuerzel));
             _gespeichert = true;
+            _aenderung.Merken(stand);
             await Geaendert.InvokeAsync(id);
         }
         catch (ServiceFehler e)

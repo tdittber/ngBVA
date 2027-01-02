@@ -1,0 +1,48 @@
+@page "/lebenslaeufe"
+@inject ServiceClient Client
+
+<StammListe @ref="_liste" T="LebenslaufDto" Spalten="Spalten" StartSortierung="Letzter Vorgang" StartAbsteigend SpaltenSpeicher="lebenslaeufe" Titel="Lebenslauf" OhneInaktive
+            SuchText='x => $"{x.Nummer} {x.Kennung} {x.Kunde} {x.Leistung} {x.AuftragNummer} {x.Seriennummer}"' IstAktiv="_ => true" Schluessel="x => x.Id" Filter="x => _alle || x.AuftragId is not null" Laden="LadenAsync">
+    <Filterleiste>
+        <div class="es-segmented" role="group" aria-label="Komponenten nach Aufenthalt">
+            <button type="button" name="bei-uns" aria-pressed="@(_alle ? "false" : "true")" @onclick="() => _alle = false">Bei uns (@_beiUns)</button>
+            <button type="button" name="alle" aria-pressed="@(_alle ? "true" : "false")" @onclick="() => _alle = true">Alle</button>
+        </div>
+    </Filterleiste>
+    <Details Context="x"><LebenslaufAnsicht @key="x.Id" Satz="x" Gemeldet="Melden" Geaendert="() => _liste.AktualisierenAsync()" /></Details>
+</StammListe>
+@if (_meldung is not null)
+{
+    <div @key="_meldungNummer" class="es-success-bar app-einblendung" role="status">@_meldung</div>
+}
+
+@code {
+    private Spalte<LebenslaufDto>[] Spalten { get; } =
+    [
+        new("Nummer", x => x.Nummer),
+        new("Status", x => x.Gesamtstatus) { Inhalt = x => @<Gesamtstatus Status="x.Gesamtstatus" /> },
+        new("Kennung", x => x.Kennung) { Fest = true },
+        new("Kunde", x => x.Kunde),
+        new("Leistung", x => x.Leistung),
+        new("Auftrag", x => x.AuftragNummer),
+        new("Letzter Vorgang", x => x.LetzterZeitpunkt) { Inhalt = x => b => b.AddContent(0, $"{LebenslaufRegeln.Text(x.LetzterVorgang)} {Zeit.Tag(x.LetzterZeitpunkt):dd.MM.yyyy}") },
+        new("Rückfrage", x => x.KlaerungKz ? "offen" : null),
+    ];
+
+    private StammListe<LebenslaufDto> _liste = null!;
+    private bool _alle;
+    private int _beiUns;
+    private string? _meldung;
+    private int _meldungNummer;
+
+    private async Task<List<LebenslaufDto>> LadenAsync(bool _)
+    {
+        var alle = await Client.HolenAsync<List<LebenslaufDto>>("api/lebenslaeufe");
+        _beiUns = alle.Count(x => x.AuftragId is not null);
+        StateHasChanged();
+        return alle;
+    }
+
+    // Bei jeder Meldung ein neues Element, damit die Einblendung wieder von vorn beginnt.
+    private void Melden(string text) => (_meldung, _meldungNummer) = (text, _meldungNummer + 1);
+}

@@ -1,0 +1,21 @@
+@page "/stammdaten/kunden"
+@inject ServiceClient Client
+
+<StammListe T="KundeKnoten" Spalten="_spalten" Ordnen="Ordnen" Titel="Kunden" NeuText="Neuer Kunde" SuchText='x => $"{x.Kunde.Anzeigename} {x.Kunde.Wirksam.Kuerzel} {x.Kunde.Wirksam.Ansprechpartner}"' IstAktiv="x => x.Kunde.AktivKz" Laden="LadenAsync">
+    <Dialog Context="d"><KundeDialog Satz="d.Satz?.Kunde" Geschlossen="d.Geschlossen" /></Dialog>
+</StammListe>
+
+@code {
+    private static readonly Spalte<KundeKnoten>[] _spalten =
+    [
+        new("Name", x => x.Eingerueckt),
+        new("Kürzel", x => x.Kunde.Wirksam.Kuerzel),
+        new("Ansprechpartner", x => x.Kunde.Wirksam.Ansprechpartner),
+    ];
+
+    private async Task<List<KundeKnoten>> LadenAsync(bool auchInaktive) =>
+        KundeBaum.Sortieren(await Client.HolenAsync<List<KundeDto>>($"api/kunden?auchInaktive={auchInaktive}"));
+
+    // Der Baum bleibt erhalten, sortiert wird innerhalb jeder Ebene.
+    private static List<KundeKnoten> Ordnen(List<KundeKnoten> knoten, bool absteigend) => KundeBaum.Sortieren(knoten.ConvertAll(k => k.Kunde), absteigend);
+}

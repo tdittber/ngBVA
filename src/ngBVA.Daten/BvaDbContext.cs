@@ -27,6 +27,18 @@ public class BvaDbContext(DbContextOptions<BvaDbContext> options) : DbContext(op
     public DbSet<DrkLayout> Drucklayouts => Set<DrkLayout>();
     public DbSet<AufLeistungKategorie> LeistungKategorien => Set<AufLeistungKategorie>();
     public DbSet<AufLeistung> Leistungen => Set<AufLeistung>();
+    public DbSet<AufKunde> Kunden => Set<AufKunde>();
+    public DbSet<AufAuftrag> Auftraege => Set<AufAuftrag>();
+    public DbSet<AufAuftragPos> AuftragPositionen => Set<AufAuftragPos>();
+    public DbSet<LblKomponente> Komponenten => Set<LblKomponente>();
+    public DbSet<LblVorgang> Vorgaenge => Set<LblVorgang>();
+    public DbSet<LblPruefplan> Pruefplaene => Set<LblPruefplan>();
+    public DbSet<LblPruefschritt> Pruefschritte => Set<LblPruefschritt>();
+
+    /// <summary>Aktive Dokumente eines Datensatzes, das älteste zuerst.</summary>
+    public IQueryable<DokumentZeile> DokumenteZu(DokumentKlasse klasse, int key) => DokumentZuordnungen
+        .Where(z => z.KlasseId == klasse && z.KlasseKey == key && z.Dokument.AktivKz).OrderBy(z => z.DokumentId)
+        .Select(z => new DokumentZeile(z.DokumentId, z.Dokument.Bezeichnung, z.Dokument.Art.IstBild ? DokumentArt.Bild : DokumentArt.Pdf));
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -49,7 +61,7 @@ public class BvaDbContext(DbContextOptions<BvaDbContext> options) : DbContext(op
     private void LoeschenPruefen()
     {
         var eintrag = ChangeTracker.Entries()
-            .FirstOrDefault(e => e.State == EntityState.Deleted && e.Entity is (IStammdatum or TeiMerkmalWert or TeiBuchung));
+            .FirstOrDefault(e => e.State == EntityState.Deleted && e.Entity is (IStammdatum or TeiMerkmalWert or TeiBuchung or AufAuftrag));
         if (eintrag is not null)
             throw new RegelverletzungException($"{eintrag.Metadata.GetTableName()} kann nicht gelöscht werden.");
     }
@@ -94,7 +106,6 @@ public class BvaDbContext(DbContextOptions<BvaDbContext> options) : DbContext(op
         modelBuilder.Entity<TeiTeil>().HasIndex(x => x.Bezeichnung).IsUnique();
         modelBuilder.Entity<TeiLagerort>().HasIndex(x => x.Bezeichnung).IsUnique();
         modelBuilder.Entity<TeiStueckliste>().HasIndex(x => x.Bezeichnung).IsUnique();
-        modelBuilder.Entity<TeiStuecklisteKategorie>().HasIndex(x => x.Bezeichnung).IsUnique();
 
         // Zwei getrennte Beziehungen, sonst hielte EF sie für die beiden Seiten einer einzigen.
         modelBuilder.Entity<TeiTeil>().HasOne(x => x.LetzterLagerort).WithMany().HasForeignKey(x => x.LetzterLagerortId);
@@ -128,6 +139,7 @@ public class BvaDbContext(DbContextOptions<BvaDbContext> options) : DbContext(op
         });
 
         // Auf der obersten Ebene ist ParentId leer, auch dort sind Bezeichnungen eindeutig.
+        modelBuilder.Entity<TeiStuecklisteKategorie>().HasIndex(x => new { x.ParentId, x.Bezeichnung }).IsUnique().AreNullsDistinct(false);
         modelBuilder.Entity<AufLeistungKategorie>().HasIndex(x => new { x.ParentId, x.Bezeichnung }).IsUnique().AreNullsDistinct(false);
         modelBuilder.Entity<AufLeistungKategorie>().ToTable(t => t.HasCheckConstraint("CK_aufLeistungKategorie_Leistungsart",
             "(\"ParentId\" IS NULL) = (\"Leistungsart\" IS NOT NULL)"));
@@ -138,6 +150,29 @@ public class BvaDbContext(DbContextOptions<BvaDbContext> options) : DbContext(op
         modelBuilder.Entity<AufLeistung>().HasIndex(x => x.Bezeichnung).IsUnique();
         modelBuilder.Entity<AufLeistung>().Property(x => x.Preis).HasPrecision(12, 2);
         modelBuilder.Entity<AufLeistung>().ToTable(t => t.HasCheckConstraint("CK_aufLeistung_Preis", "\"Preis\" >= 0"));
+
+        modelBuilder.Entity<AufKunde>().HasIndex(x => new { x.ParentId, x.Name }).IsUnique().AreNullsDistinct(false);
+        modelBuilder.Entity<AufKunde>().HasIndex(x => x.Kuerzel).IsUnique();
+        modelBuilder.Entity<AufKunde>().ToTable(t => t.HasCheckConstraint("CK_aufKunde_Oberster",
+            "\"ParentId\" IS NOT NULL OR (\"Kuerzel\" IS NOT NULL AND \"Rechnungsverfahren\" IS NOT NULL)"));
+        modelBuilder.Entity<AufAuftrag>().HasIndex(x => x.Nummer).IsUnique();
+        modelBuilder.Entity<AufAuftragPos>().Property(x => x.Menge).HasPrecision(12, 3);
+        modelBuilder.Entity<AufAuftragPos>().Property(x => x.Preis).HasPrecision(12, 2);
+        modelBuilder.Entity<AufAuftragPos>().ToTable(t => t.HasCheckConstraint("CK_aufAuftragPos_Werte", "\"Menge\" > 0 AND \"Preis\" >= 0"));
+
+        modelBuilder.Entity<LblKomponente>().HasIndex(x => x.Nummer).IsUnique();
+        modelBuilder.Entity<LblKomponente>().HasIndex(x => x.Kennung).IsUnique();
+        // 1 = Eingang, 2 = Reparatur, 3 = Prüfung, 5 = Hinweis
+        modelBuilder.Entity<LblVorgang>().ToTable(t => t.HasCheckConstraint("CK_lblVorgang_Auftrag", "\"Vorgangsart\" IN (2, 3, 5) OR \"AuftragPosId\" IS NOT NULL"));
+        modelBuilder.Entity<LblVorgang>().ToTable(t => t.HasCheckConstraint("CK_lblVorgang_Eingang",
+            "\"Vorgangsart\" = 1 OR (\"Garantie\" IS NULL AND \"Fehlerbeschreibung\" IS NULL)"));
+        modelBuilder.Entity<LblVorgang>().ToTable(t => t.HasCheckConstraint("CK_lblVorgang_Pruefung", "(\"Vorgangsart\" = 3) = (\"Pruefstatus\" IS NOT NULL)"));
+
+        modelBuilder.Entity<LblPruefplan>().HasIndex(x => x.LeistungId).IsUnique();
+        // 1 = attributiv, 2 = messend
+        modelBuilder.Entity<LblPruefschritt>().ToTable(t => t.HasCheckConstraint("CK_lblPruefschritt_Art",
+            "(\"Art\" = 1 AND num_nonnulls(\"UntereGrenze\", \"ObereGrenze\", \"EinheitId\") = 0) OR (\"Art\" = 2 AND \"EinheitId\" IS NOT NULL" +
+            " AND num_nonnulls(\"UntereGrenze\", \"ObereGrenze\") > 0 AND (\"UntereGrenze\" <= \"ObereGrenze\") IS NOT FALSE)"));
 
         foreach (var typ in modelBuilder.Model.GetEntityTypes())
         {

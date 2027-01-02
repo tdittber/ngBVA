@@ -150,7 +150,7 @@ else if (_zuordnungDialog == Pflege.Entfernen && _zuordnung is not null)
 }
 @if (_dokumentDialog is Pflege.Neu or Pflege.Aendern)
 {
-    <DokumentDialog TeilId="Detail.Teil.Id" Art="_art" Satz="@(_dokumentDialog == Pflege.Aendern ? _dokument : null)" Geschlossen="GeschlossenAsync" />
+    <DokumentDialog Ziel="@($"api/teile/{Detail.Teil.Id}/dokumente")" Art="_art" Satz="@(_dokumentDialog == Pflege.Aendern ? _dokument : null)" Geschlossen="GeschlossenAsync" />
 }
 else if (_dokumentDialog == Pflege.Entfernen && _dokument is not null)
 {

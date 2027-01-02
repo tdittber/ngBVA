@@ -204,7 +204,7 @@ body {
     stroke-linejoin: round;
 }
 
-.app-spaltenwahl {
+.app-aufklappen {
     position: fixed;
     inset: auto;
     max-height: 70vh;
@@ -222,9 +222,61 @@ body {
 }
 
 /* Nur geöffnet, sonst würde display das Schließen aufheben. */
-.app-spaltenwahl:popover-open {
+.app-aufklappen:popover-open {
     display: grid;
     gap: 8px;
+}
+
+.app-menue {
+    padding: 6px;
+}
+
+.app-menue:popover-open {
+    gap: 2px;
+}
+
+.app-menue > .es-button {
+    justify-content: flex-start;
+    border-color: transparent;
+    border-radius: var(--es-radius-input);
+    box-shadow: none;
+}
+
+.app-gesamtstatus {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.app-gesamtstatus::before {
+    content: "";
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    /* Das Grau des Designs wirkt als Fläche fast schwarz. */
+    background: #98a2a9;
+}
+
+.app-gesamtstatus.app-io::before {
+    background: var(--es-success);
+}
+
+.app-gesamtstatus.app-nio::before {
+    background: var(--es-error);
+}
+
+.app-menueknopf {
+    gap: 4px;
+}
+
+.app-menueknopf > svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
 }
 
 /* Bei vielen Spalten rollt die Tabelle seitlich, Spaltenauswahl und Bearbeiten bleiben rechts stehen. */
@@ -364,6 +416,33 @@ body {
 
 .app-eingabezeile > .es-field {
     flex: 1 1 110px;
+}
+
+.app-nummern {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
+    gap: 10px;
+}
+
+.app-nummern .es-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.app-tabelle-rollen {
+    overflow-x: auto;
+}
+
+/* Die Dokumente gehören zum Vorgang darüber. */
+.app-abschnitt .app-abschnitt {
+    padding-top: 0;
+    border-top: 0;
+}
+
+.es-input.app-anzahl {
+    width: 80px;
+    text-align: right;
 }
 
 .app-zahl-einheit {
@@ -516,10 +595,63 @@ a.es-button {
     color: var(--es-white);
 }
 
+/* Eine breite Tabelle rollt für sich, statt den ganzen Auftrag zu dehnen. */
+.app-auftrag,
+.app-auftrag .app-abschnitt,
+.app-pruefplan,
+.app-pruefplan .app-abschnitt {
+    grid-template-columns: minmax(0, 1fr);
+}
+
 .app-detail-kopf {
     display: flex;
     align-items: center;
     gap: 14px;
+}
+
+.app-klappknopf {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--es-radius-input);
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.app-klappknopf svg {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.app-klappknopf[aria-expanded=true] svg {
+    transform: rotate(90deg);
+}
+
+/* Eingerückt bis unter die Überschrift, wie in einem Baum. */
+.app-klappinhalt {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding-left: 22px;
+}
+
+.app-freitext {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.app-klappinhalt[hidden] {
+    display: none;
 }
 
 .app-hauptbild {
@@ -615,6 +747,15 @@ a.es-button {
 }
 
 @media (max-width: 760px) {
+    .app-eingang :is(th, td) {
+        padding-inline: 4px;
+    }
+
+    .app-eingang .es-input.app-anzahl {
+        width: 60px;
+        padding-inline: 6px;
+    }
+
     body {
         height: auto;
     }
@@ -648,6 +789,9 @@ a.es-button {
     font-weight: 600;
 }
 
+.app-detail.app-auftrag,
+.app-detail.app-lebenslauf,
+.app-detail.app-pruefplan,
 .app-detail.app-leistung {
     max-height: 62%;
 }
@@ -659,9 +803,113 @@ a.es-button {
     gap: 10px;
 }
 
-.app-leistungsaktion {
-    display: flex;
+.app-volle-breite {
     grid-column: 1 / -1;
+}
+
+.app-eingabezeile > .es-field.app-breit {
+    flex-basis: 260px;
+}
+
+.app-eingabezeile > .es-field.app-zeile {
+    flex-basis: 100%;
+}
+
+/* Name des übergeordneten Kunden fest vor dem eigenen Teil. */
+.app-name {
+    display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 8px;
+}
+
+.app-name > span {
+    max-width: 50%;
+    overflow: hidden;
+    color: var(--es-grey);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.app-name > input {
+    flex: 1;
+    min-width: 0;
+}
+
+/* Unauffälliges Kästchen vor der Beschriftung, angekreuzt gilt die eigene Angabe des Standorts. */
+.app-kundenfeld {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.app-kundenfeld > input {
+    width: 13px;
+    height: 13px;
+    margin: 0;
+    accent-color: var(--es-primary);
+    cursor: pointer;
+}
+
+.app-kundenfeld > input:not(:checked, :hover, :focus-visible) {
+    opacity: 0.55;
+}
+
+/* Erfolgsmeldung unten rechts, damit sie nichts verschiebt. Verschwindet von selbst, Fehler bleiben dagegen beim Formular stehen. */
+.app-einblendung {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 10;
+    min-width: 200px;
+    max-width: calc(100vw - 40px);
+    box-shadow: var(--es-shadow-hover);
+    pointer-events: none;
+    animation: app-ausblenden 400ms ease 4s forwards;
+}
+
+/* Enthält einen Link und bleibt deshalb stehen, bis sie geschlossen wird. */
+.app-einblendung.app-bleibt {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    pointer-events: auto;
+    animation: none;
+}
+
+@keyframes app-ausblenden {
+    to {
+        opacity: 0;
+        visibility: hidden;
+    }
+}
+
+/* Titel und Knöpfe bleiben beim Rollen stehen. Der Abstand oben gehört zur Zeile, damit darüber nichts durchscheint. */
+.app-detail:is(.app-auftrag, .app-leistung, .app-lebenslauf, .app-pruefplan, .app-stueckliste) {
+    padding-top: 0;
+}
+
+:is(.app-auftrag, .app-leistung, .app-lebenslauf, .app-pruefplan, .app-stueckliste) > .app-detail-kopf {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 12px 0 6px;
+    background: var(--es-light);
+}
+
+/* Deutlicher als im Design: Gesperrte Felder sind grauer, gestrichelt umrandet und lassen sich nicht aufziehen. Die doppelte Klasse gibt Vorrang vor dessen Regel für :read-only. */
+.es-input.es-input:disabled {
+    background: color-mix(in srgb, var(--es-line) 60%, var(--es-white));
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--es-grey) 45%, var(--es-white));
+    color: var(--es-grey);
+    opacity: 1;
+    resize: none;
+    cursor: not-allowed;
+}
+
+/* Anschriften sind ohne Rollen ganz zu sehen. */
+.app-kundenfeld ~ textarea.es-input {
+    min-height: 74px;
+    max-height: 220px;
+    field-sizing: content;
 }

@@ -1,0 +1,95 @@
+@inject ServiceClient Client
+
+<PflegeDialog Breit Titel="@(Satz is null ? "Kunde anlegen" : "Kunde ändern")" Laden="LadenAsync" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <div class="app-spalten">
+        <label class="es-field">
+            <span class="es-label">Name</span>
+            <span class="app-name">
+                @if (Parent is not null)
+                {
+                    <span data-bereich="name-oben" title="@Parent.Anzeigename">@Parent.Anzeigename</span>
+                }
+                <input class="es-input" name="bezeichnung" required autofocus @bind="_name" />
+            </span>
+        </label>
+        <label class="es-field">
+            <span class="es-label">Übergeordneter Kunde</span>
+            <select class="es-input" name="parent" @bind="_parentId" @bind:after="ParentGewechselt">
+                <option value="">Keiner</option>
+                @foreach (var knoten in _kunden)
+                {
+                    <option value="@knoten.Kunde.Id">@knoten.Eingerueckt</option>
+                }
+            </select>
+        </label>
+    </div>
+    @if (Standort)
+    {
+        <div class="es-hint">Alle Angaben werden von @Parent?.Anzeigename übernommen, auch spätere Änderungen. Für eine eigene Angabe das Kästchen davor ankreuzen.</div>
+    }
+    <div class="app-spalten">
+        <KundeFeld Titel="Kürzel" Name="kuerzel" Feld="_kuerzel" Standort="Standort" Geerbt="@Oben.Kuerzel" ObenPflicht Hinweis="A–Z und 0–9, für die Kennung" />
+        <KundeFeld Titel="Ansprechpartner" Name="ansprechpartner" Feld="_ansprechpartner" Standort="Standort" Geerbt="@Oben.Ansprechpartner" />
+    </div>
+    <div class="app-spalten">
+        <KundeFeld Titel="Rechnungsanschrift" Name="rechnungsanschrift" Feld="_rechnungsanschrift" Standort="Standort" Geerbt="@Oben.Rechnungsanschrift" Mehrzeilig />
+        <KundeFeld Titel="Lieferanschrift" Name="lieferanschrift" Feld="_lieferanschrift" Standort="Standort" Geerbt="@Oben.Lieferanschrift" Mehrzeilig Hinweis="leer = Rechnungsanschrift" />
+    </div>
+    <div class="app-spalten">
+        <KundeFeld Titel="Rechnungsverfahren" Name="rechnungsverfahren" Feld="_verfahren" Standort="Standort" Geerbt="@Oben.Rechnungsverfahren?.ToString()" ObenPflicht>
+            <option value="">Bitte wählen</option>
+            <option value="@Rechnungsverfahren.Papier">Papier</option>
+            <option value="@Rechnungsverfahren.Email">E-Mail</option>
+        </KundeFeld>
+        <KundeFeld Titel="E-Mail für Rechnungen" Name="rechnungemail" Feld="_email" Standort="Standort" Geerbt="@Oben.RechnungEmail" />
+        <KundeFeld Titel="USt-Id" Name="ustid" Feld="_ustId" Standort="Standort" Geerbt="@Oben.UstId" />
+        <KundeFeld Titel="Unsere Lieferanten-Nr." Name="lieferantennr" Feld="_lieferantenNr" Standort="Standort" Geerbt="@Oben.LieferantenNr" />
+    </div>
+    <KundeFeld Titel="Anmerkung" Name="anmerkung" Feld="_anmerkung" Standort="Standort" Geerbt="@Oben.Anmerkung" Mehrzeilig />
+    <AktivFeld Sichtbar="Satz is not null" @bind-Aktiv="_aktiv" />
+</PflegeDialog>
+
+@code {
+    private readonly KundeFeld.Angabe _kuerzel = new(), _ansprechpartner = new(), _rechnungsanschrift = new(), _lieferanschrift = new(), _verfahren = new(),
+        _email = new(), _ustId = new(), _lieferantenNr = new(), _anmerkung = new();
+    private string _name = "";
+    private int? _parentId;
+    private bool _aktiv = true;
+    private List<KundeKnoten> _kunden = [];
+
+    [Parameter] public KundeDto? Satz { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    private bool Standort => _parentId is not null;
+    private KundeDto? Parent => _kunden.Find(k => k.Kunde.Id == _parentId)?.Kunde;
+    private KundeAngaben Oben => Parent?.Wirksam ?? new();
+    private KundeFeld.Angabe[] Felder => [_kuerzel, _ansprechpartner, _rechnungsanschrift, _lieferanschrift, _verfahren, _email, _ustId, _lieferantenNr, _anmerkung];
+
+    private async Task LadenAsync()
+    {
+        if (Satz is { Eigene: var a })
+        {
+            (_name, _parentId, _aktiv) = (Satz.Name, Satz.ParentId, Satz.AktivKz);
+            (_kuerzel.Wert, _ansprechpartner.Wert, _rechnungsanschrift.Wert, _lieferanschrift.Wert) = (a.Kuerzel, a.Ansprechpartner, a.Rechnungsanschrift, a.Lieferanschrift);
+            (_verfahren.Wert, _email.Wert, _ustId.Wert, _lieferantenNr.Wert, _anmerkung.Wert) = (a.Rechnungsverfahren?.ToString(), a.RechnungEmail, a.UstId, a.LieferantenNr, a.Anmerkung);
+        }
+        ParentGewechselt();
+        _kunden = KundeBaum.Sortieren((await Client.HolenAsync<List<KundeDto>>("api/kunden?auchInaktive=true"))
+            .FindAll(k => k.Id != Satz?.Id && (k.AktivKz || k.Id == _parentId)));
+    }
+
+    // Schon eingetragene Angaben bleiben erhalten und gelten an einem Standort als abweichend.
+    private void ParentGewechselt()
+    {
+        foreach (var feld in Felder)
+            feld.Abweichend = Standort && !string.IsNullOrWhiteSpace(feld.Wert);
+    }
+
+    private Task SpeichernAsync()
+    {
+        if (Standort && Array.Exists(Felder, f => f.Abweichend && string.IsNullOrWhiteSpace(f.Wert)))
+            throw new ServiceFehler("Bitte jede angekreuzte Angabe ausfüllen oder das Kreuz entfernen.");
+        return Client.SpeichernAsync("api/kunden", Satz?.Id, new KundeEingabe(_name, new(_kuerzel.Wert, _ansprechpartner.Wert, _rechnungsanschrift.Wert, _lieferanschrift.Wert,
+            Enum.TryParse<Rechnungsverfahren>(_verfahren.Wert, out var verfahren) ? verfahren : null, _email.Wert, _ustId.Wert, _lieferantenNr.Wert, _anmerkung.Wert), _parentId, _aktiv));
+    }
+}

@@ -1,0 +1,207 @@
+@* Erfasst ein Paket: neue Komponenten erhalten eine Nummer, schon bekannte werden gescannt. *@
+@inject ServiceClient Client
+@inject Sitzung Sitzung
+
+<PflegeDialog @ref="_dialog" Titel="@($"Eingang zu Auftrag {Auftrag.Nummer} · {Auftrag.Kunde}")" Breit SpeichernText="@(_nummern.Count > 0 ? "Anlegen und Codes drucken" : "Eingang erfassen")"
+              Laden="LadenAsync" BeiEnter="CodeHinzufuegenAsync" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <div class="app-tabelle-rollen app-eingang">
+        <table class="es-table">
+            <thead><tr><th>Leistung</th><th class="es-number">Bestellt</th><th class="es-number">Eingegangen</th><th class="es-number">Neu</th></tr></thead>
+            <tbody>
+                @foreach (var pos in Positionen)
+                {
+                    <tr @key="pos.Id">
+                        <td>@pos.Leistung</td>
+                        <td class="es-number">@ZahlEingabe.Anzeigen(pos.Menge)</td>
+                        <td class="es-number">@pos.Eingegangen</td>
+                        <td class="es-number"><input class="es-input app-anzahl" type="number" name="anzahl-@pos.Id" min="0" max="999" aria-label="Neue Nummern für @pos.Leistung" @bind:get="Anzahl(pos)" @bind:set="wert => AnzahlSetzenAsync(pos, wert)" /></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @foreach (var pos in Positionen.Where(MehrAlsBestellt))
+    {
+        <div class="es-info-bar">Bei „@pos.Leistung“ sind es mehr als bestellt.</div>
+    }
+    @if (_nummern.Count > 0)
+    {
+        <div class="app-nummern">
+            @for (var i = 0; i < _nummern.Count; i++)
+            {
+                var feld = _nummern[i];
+                <label class="es-field" @key="feld"><span class="es-label">@feld.Pos.Leistung</span><input class="es-input" name="nummer-@i" inputmode="numeric" maxlength="11" @bind:get="feld.Wert" @bind:set="wert => NummerSetzenAsync(feld, wert)" /></label>
+            }
+        </div>
+    }
+    <div class="app-abschnitt">
+        <div class="app-eingabezeile">
+            <label class="es-field"><span class="es-label">Schon mit Nummer</span><input class="es-input" name="code" placeholder="Code scannen oder Nummer eingeben" autocomplete="off" autofocus @bind="_code" @bind:event="oninput" /></label>
+            @* Enter löst nur diesen Knopf aus. So speichert ein Scan nie, egal in welchem Feld er landet. *@
+            <button type="submit" class="es-button" data-aktion="code-hinzu">Hinzufügen</button>
+        </div>
+        @foreach (var b in _bekannte)
+        {
+            @if (Hauptkunde(b.Satz.KundeId) != Hauptkunde(Auftrag.KundeId))
+            {
+                <div class="es-warning-bar" data-bereich="anderer-kunde">@b.Satz.Kennung gehört zu einem anderen Kunden: @b.Satz.Kunde. Bitte prüfen, ob sie zu diesem Auftrag gehört. Erfassen ist trotzdem möglich.</div>
+            }
+            <div class="app-eingabezeile" @key="b">
+                <div class="es-field app-breit"><strong>@b.Satz.Kennung</strong><span class="es-hint">letzter Versand @(b.Satz.LetzterVersand is { } versand ? Zeit.Tag(versand).ToString("dd.MM.yyyy") : "unbekannt")</span></div>
+                <label class="es-field">
+                    <span class="es-label">Position</span>
+                    <select class="es-input" name="position-@b.Satz.Id" @bind="b.PosId" @bind:after="NummernVerteilenAsync">
+                        @foreach (var pos in Positionen)
+                        {
+                            <option value="@pos.Id">@pos.Leistung</option>
+                        }
+                    </select>
+                </label>
+                <label class="es-field app-schmal">
+                    <span class="es-label">Garantie</span>
+                    <select class="es-input" name="garantie-@b.Satz.Id" @bind="b.Garantie">
+                        @foreach (var garantie in LebenslaufRegeln.Garantien)
+                        {
+                            <option value="@garantie">@LebenslaufRegeln.Text(garantie)</option>
+                        }
+                    </select>
+                </label>
+                <button type="button" class="es-button" data-aktion="bekannt-weg" @onclick="() => EntfernenAsync(b)">Entfernen</button>
+            </div>
+        }
+    </div>
+    @* Ohne required: Sonst hielte der Browser das Enter des Scanners auf, solange der Name fehlt. *@
+    <label class="es-field"><span class="es-label">Benutzer</span><input class="es-input" name="benutzer" @bind="_benutzer" /></label>
+</PflegeDialog>
+
+@code {
+    private class NummerFeld(AuftragPosDto pos)
+    {
+        public AuftragPosDto Pos => pos;
+        public string Wert { get; set; } = "";
+        public bool VonHand { get; set; }
+    }
+
+    private class Bekannte(LebenslaufDto satz)
+    {
+        public LebenslaufDto Satz => satz;
+        public int PosId { get; set; }
+        public Garantie Garantie { get; set; } = Garantie.Nein;
+    }
+
+    private PflegeDialog _dialog = null!;
+    private readonly Dictionary<int, int> _anzahlVonHand = [];
+    private readonly List<Bekannte> _bekannte = [];
+    private List<NummerFeld> _nummern = [];
+    private string _code = "";
+    private string _benutzer = "";
+
+    [Parameter, EditorRequired] public AuftragDto Auftrag { get; set; } = null!;
+    /// <summary>Alle Kunden, auch inaktive.</summary>
+    [Parameter, EditorRequired] public List<KundeDto> Kunden { get; set; } = [];
+    /// <summary>Nur Positionen mit einer Reparatur.</summary>
+    [Parameter, EditorRequired] public List<AuftragPosDto> Positionen { get; set; } = [];
+    /// <summary>Der Eingang ist gespeichert. Liefert die Ids der neuen Lebensläufe.</summary>
+    [Parameter] public EventCallback<List<int>> Angelegt { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    private Task LadenAsync()
+    {
+        _benutzer = Sitzung.Benutzer;
+        return NummernLadenAsync();
+    }
+
+    // Ein anderer Standort desselben Kunden ist kein Grund für einen Hinweis.
+    private int Hauptkunde(int id) => Kunden.Find(k => k.Id == id)?.ParentId is { } oben ? Hauptkunde(oben) : id;
+
+    // Gescannte Komponenten gehören auch zur bestellten Menge.
+    private int Fehlend(AuftragPosDto pos) => Math.Max(0, (int)Math.Floor(pos.Menge) - pos.Eingegangen - _bekannte.Count(b => b.PosId == pos.Id));
+
+    private int Anzahl(AuftragPosDto pos) => _anzahlVonHand.TryGetValue(pos.Id, out var anzahl) ? anzahl : Fehlend(pos);
+
+    private bool MehrAlsBestellt(AuftragPosDto pos)
+    {
+        // Eine Garantie erhält ihre eigene Position.
+        var dazu = Anzahl(pos) + _bekannte.Count(b => b.PosId == pos.Id && b.Garantie != Garantie.Ja);
+        return dazu > 0 && pos.Eingegangen + dazu > pos.Menge;
+    }
+
+    private Task AnzahlSetzenAsync(AuftragPosDto pos, int? anzahl)
+    {
+        _anzahlVonHand[pos.Id] = Math.Clamp(anzahl ?? 0, 0, 999);
+        return NummernVerteilenAsync();
+    }
+
+    // Ein geleertes Feld erhält wieder einen Vorschlag.
+    private Task NummerSetzenAsync(NummerFeld feld, string? wert)
+    {
+        (feld.Wert, feld.VonHand) = (wert?.Trim() ?? "", !string.IsNullOrWhiteSpace(wert));
+        return NummernVerteilenAsync();
+    }
+
+    private Task NummernVerteilenAsync() => _dialog.AusfuehrenAsync(NummernLadenAsync);
+
+    /// <summary>Passt die Felder an die Anzahl an und füllt alle, die nicht von Hand geändert sind.</summary>
+    private async Task NummernLadenAsync()
+    {
+        _nummern = [.. Positionen.SelectMany(Felder)];
+        // Der Text des Knopfs hängt von der Anzahl ab.
+        StateHasChanged();
+        var vonHand = _nummern.Where(n => n.VonHand).Select(n => n.Wert).ToHashSet();
+        if (_nummern.Count == vonHand.Count)
+            return;
+        var freie = new Queue<string>((await Client.HolenAsync<List<string>>($"api/lebenslaeufe/nummern?anzahl={_nummern.Count}")).Where(n => !vonHand.Contains(n)));
+        // Die Felder können sich während der Abfrage geändert haben.
+        foreach (var feld in _nummern.Where(n => !n.VonHand))
+            feld.Wert = freie.TryDequeue(out var nummer) ? nummer : "";
+    }
+
+    private List<NummerFeld> Felder(AuftragPosDto pos)
+    {
+        var (felder, anzahl) = (_nummern.FindAll(n => n.Pos.Id == pos.Id), Anzahl(pos));
+        // Von Hand geänderte entfallen zuletzt.
+        while (felder.Count > anzahl)
+            felder.RemoveAt(felder.FindLastIndex(n => !n.VonHand) is var i and >= 0 ? i : felder.Count - 1);
+        while (felder.Count < anzahl)
+            felder.Add(new(pos));
+        return felder;
+    }
+
+    private async Task CodeHinzufuegenAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_code))
+            return;
+        // Sofort leeren, damit der nächste Scan nicht angehängt wird.
+        var code = _code.Trim();
+        _code = "";
+        await _dialog.AusfuehrenAsync(async () =>
+        {
+            var satz = await Client.HolenAsync<LebenslaufDto>($"api/lebenslaeufe/code/{Uri.EscapeDataString(code)}");
+            if (_bekannte.Exists(b => b.Satz.Id == satz.Id))
+                return;
+            if (satz.AuftragId is not null)
+                throw new ServiceFehler($"{satz.Kennung} ist noch bei uns, im Auftrag {satz.AuftragNummer}.");
+            var pos = Positionen.OrderByDescending(p => p.Leistung == satz.Leistung).ThenByDescending(p => Fehlend(p) > 0).First();
+            _bekannte.Add(new(satz) { PosId = pos.Id });
+            await NummernLadenAsync();
+        });
+    }
+
+    private Task EntfernenAsync(Bekannte bekannte)
+    {
+        _bekannte.Remove(bekannte);
+        return NummernVerteilenAsync();
+    }
+
+    private async Task SpeichernAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(_code))
+            throw new ServiceFehler("Im Feld „Schon mit Nummer“ steht noch ein Code. Bitte zuerst hinzufügen oder das Feld leeren.");
+        if (string.IsNullOrWhiteSpace(_benutzer))
+            throw new ServiceFehler("Bitte den Benutzer eingeben.");
+        var ergebnis = await Client.EingangAsync(Auftrag.Id, new(_nummern.ConvertAll(n => new EingangNeu(n.Pos.Id, n.Wert, !n.VonHand)),
+            _bekannte.ConvertAll(b => new EingangBekannt(b.Satz.Id, b.PosId, b.Garantie)), _benutzer.Trim()));
+        Sitzung.Benutzer = _benutzer.Trim();
+        await Angelegt.InvokeAsync(ergebnis.NeueIds);
+    }
+}

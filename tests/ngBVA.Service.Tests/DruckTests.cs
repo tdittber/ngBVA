@@ -94,7 +94,9 @@ public class DruckTests(DruckFixture fixture) : IClassFixture<DruckFixture>
         var (mit, ohne) = (await NeuAsync("/api/teile", new TeilEingabe(Name("Mit"), familie, "Elko 100 µF")), await NeuAsync("/api/teile", new TeilEingabe(Name("Ohne"), familie)));
         foreach (var (ort, menge) in new[] { (wenig, 3m), (viel, 9m) })
             await NeuAsync("/api/buchungen", new BuchungEingabe(mit, await NeuAsync("/api/lagerorte", new StammEingabe(ort)), Buchungsart.Zugang, menge, "test"));
-        var liste = await NeuAsync("/api/stuecklisten", new StuecklisteEingabe(name, "Größere <b>Reparatur</b>"));
+        var (oben, unten) = (Name("Kat"), Name("SMT"));
+        var kategorie = await NeuAsync("/api/stuecklistenkategorien", new StuecklisteKategorieEingabe(unten, await NeuAsync("/api/stuecklistenkategorien", new StuecklisteKategorieEingabe(oben))));
+        var liste = await NeuAsync("/api/stuecklisten", new StuecklisteEingabe(name, "Größere <b>Reparatur</b>", KategorieId: kategorie));
         await AbgelehntAsync(await _http.GetAsync($"/api/druck/stuecklisten/{liste}"), "noch keine Teile");
         await NeuAsync($"/api/stuecklisten/{liste}/positionen", new PositionEingabe(ohne, 1, "A1", "Lüfter defekt"));
         for (var i = 1; i <= 45; i++)
@@ -111,6 +113,7 @@ public class DruckTests(DruckFixture fixture) : IClassFixture<DruckFixture>
         }
         Assert.Contains(name, seiten[0]);
         Assert.Contains("Größere <b>Reparatur</b>", seiten[0]);
+        Assert.Contains($"{oben} / {unten}", seiten[0]);
         Assert.DoesNotContain(name, seiten[1]);
         Assert.Contains("2,5", seiten[0]);
         Assert.Contains("Elko 100 µF", seiten[0]);
@@ -243,6 +246,54 @@ public class DruckTests(DruckFixture fixture) : IClassFixture<DruckFixture>
         Assert.Equal(HttpStatusCode.NoContent, (await _http.DeleteAsync($"/api/drucklayouts/{standard.Id}/logo")).StatusCode);
         // Auch das zuerst ersetzte Logo taucht nicht wieder auf.
         Assert.Null((await StandardAsync()).LogoId);
+    }
+
+    /// <summary>Auftrag mit neu eingegangenen Komponenten. Liefert die Ids der Lebensläufe.</summary>
+    private async Task<(int Auftrag, List<int> Ids)> EingangAsync(int anzahl)
+    {
+        var kuerzel = Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
+        var kunde = await NeuAsync("/api/kunden", new KundeEingabe(Name("Kunde"), new(kuerzel, Rechnungsverfahren: Rechnungsverfahren.Papier)));
+        var auftrag = await NeuAsync("/api/auftraege", new AuftragEingabe(kunde));
+        var pos = await NeuAsync($"/api/auftraege/{auftrag}/positionen", new AuftragPosEingabe(await NeuAsync("/api/leistungen", new LeistungEingabe(Name("L"), 1, 10, Kuerzel: "8AT16")), 30));
+        if (anzahl == 0)
+            return (auftrag, []);
+        var antwort = await _http.PostAsJsonAsync($"/api/auftraege/{auftrag}/eingang", new EingangEingabe([.. Enumerable.Repeat(new EingangNeu(pos), anzahl)], [], "test"));
+        return (auftrag, (await antwort.Content.ReadFromJsonAsync<EingangErgebnis>())!.NeueIds);
+    }
+
+    [Fact]
+    public async Task Codes_eines_Auftrags_als_Blatt_mit_24_Feldern()
+    {
+        async Task<List<string>> BlattAsync(string abfrage)
+        {
+            var antwort = await _http.GetAsync($"/api/druck/codes?{abfrage}");
+            Assert.True(antwort.IsSuccessStatusCode, await antwort.Content.ReadAsStringAsync());
+            var inhalt = await antwort.Content.ReadAsByteArrayAsync();
+            if (Environment.GetEnvironmentVariable("NGBVA_PDF_ORDNER") is { Length: > 0 } ordner)
+                await File.WriteAllBytesAsync(Path.Combine(ordner, $"codes-{(abfrage.StartsWith("ids") ? "einzeln" : "auftrag")}.pdf"), inhalt);
+            using var pdf = PdfDocument.Open(inhalt);
+            Assert.All(pdf.GetPages(), s => Assert.Equal((595, 842), ((int)s.Width, (int)Math.Round(s.Height))));
+            // Die Kennung darf umbrechen.
+            return [.. pdf.GetPages().Select(s => string.Concat(s.Letters.Select(l => l.Value)).Replace(" ", ""))];
+        }
+        var (auftrag, ids) = await EingangAsync(25);
+        var kennungen = (await _http.GetFromJsonAsync<List<LebenslaufDto>>("/api/lebenslaeufe"))!.Where(k => k.AuftragId == auftrag).Select(k => k.Kennung).ToList();
+        Assert.Equal(25, kennungen.Count);
+        var seiten = await BlattAsync($"auftragId={auftrag}");
+        Assert.Equal(2, seiten.Count);
+        Assert.Equal(24, kennungen.Count(k => seiten[0].Contains(k)));
+        Assert.Equal(kennungen[24], seiten[1]);
+        Assert.Equal([kennungen[3]], await BlattAsync($"ids={ids[3]}"));
+        Assert.Equal(2, kennungen.Count((await BlattAsync($"ids={ids[3]}&ids={ids[4]}"))[0].Contains));
+        await AbgelehntAsync(await _http.GetAsync($"/api/druck/codes?auftragId={(await EingangAsync(0)).Auftrag}"), "noch keine Codes");
+    }
+
+    [Fact]
+    public async Task Ohne_Druckdienst_bleiben_die_Lebenslaeufe_erhalten()
+    {
+        var (auftrag, _) = await EingangAsync(1);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await fixture.OhneDruckdienst.GetAsync($"/api/druck/codes?auftragId={auftrag}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _http.GetAsync($"/api/druck/codes?auftragId={auftrag}")).StatusCode);
     }
 }
 

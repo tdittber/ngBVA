@@ -14,4 +14,8 @@
     <EmbeddedResource Include="druck.css" LogicalName="druck.css" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="QRCoder" Version="1.10.0" />
+  </ItemGroup>
+
 </Project>

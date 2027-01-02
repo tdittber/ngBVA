@@ -1,0 +1,54 @@
+@* Eine Angabe eines Kunden. Bei einem Standort gesperrt, solange sie vom übergeordneten Kunden übernommen wird. *@
+
+<div class="es-field">
+    <div class="app-kundenfeld">
+        @if (Standort)
+        {
+            <input type="checkbox" name="abweichend-@Name" aria-label="@Titel abweichend" title="Eigene Angabe statt der übernommenen" checked="@Feld.Abweichend" @onchange="Umschalten" />
+        }
+        <label class="es-label" for="kunde-@Name">@Titel</label>
+    </div>
+    @if (ChildContent is not null)
+    {
+        <select class="es-input" id="kunde-@Name" name="@Name" disabled="@Gesperrt" required="@Pflicht" value="@Anzeige" @onchange="Geaendert">@ChildContent</select>
+    }
+    else if (Mehrzeilig)
+    {
+        <textarea class="es-input" id="kunde-@Name" name="@Name" rows="3" disabled="@Gesperrt" required="@Pflicht" placeholder="@(Feld.Abweichend ? null : Hinweis)" value="@Anzeige" @onchange="Geaendert"></textarea>
+    }
+    else
+    {
+        <input class="es-input" id="kunde-@Name" name="@Name" disabled="@Gesperrt" required="@Pflicht" placeholder="@(Feld.Abweichend ? null : Hinweis)" value="@Anzeige" @onchange="Geaendert" />
+    }
+</div>
+
+@code {
+    public sealed class Angabe
+    {
+        public string? Wert { get; set; }
+        public bool Abweichend { get; set; }
+    }
+
+    [Parameter, EditorRequired] public string Titel { get; set; } = "";
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+    [Parameter, EditorRequired] public Angabe Feld { get; set; } = null!;
+    /// <summary>Der Kunde hat einen übergeordneten Kunden.</summary>
+    [Parameter] public bool Standort { get; set; }
+    /// <summary>Wert des übergeordneten Kunden.</summary>
+    [Parameter] public string? Geerbt { get; set; }
+    /// <summary>Auch ohne übergeordneten Kunden Pflicht.</summary>
+    [Parameter] public bool ObenPflicht { get; set; }
+    [Parameter] public bool Mehrzeilig { get; set; }
+    [Parameter] public string? Hinweis { get; set; }
+    /// <summary>Einträge, wenn es ein Auswahlfeld ist.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private bool Gesperrt => Standort && !Feld.Abweichend;
+    private bool Pflicht => Standort ? Feld.Abweichend : ObenPflicht;
+    private string? Anzeige => Gesperrt ? Geerbt : Feld.Wert;
+
+    private void Geaendert(ChangeEventArgs e) => Feld.Wert = e.Value?.ToString();
+
+    // Der übernommene Wert ist die Vorgabe, oft ändert sich nur ein Teil davon.
+    private void Umschalten(ChangeEventArgs e) => (Feld.Abweichend, Feld.Wert) = e.Value is true ? (true, Geerbt) : (false, null);
+}

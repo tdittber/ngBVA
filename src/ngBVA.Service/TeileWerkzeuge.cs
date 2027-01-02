@@ -60,7 +60,7 @@ public class TeileWerkzeuge(BvaDbContext db, TeileDienst teile, MerkmalDienst me
     [McpServerTool(Name = "stuecklisten_auflisten", ReadOnly = true)]
     [Description("Alle aktiven Stücklisten.")]
     public Task<List<StuecklisteDto>> StuecklistenAuflisten(CancellationToken ct) =>
-        db.Stuecklisten.Aktive().OrderBy(s => s.Bezeichnung).Select(Endpunkte.StuecklisteDto).ToListAsync(ct);
+        stuecklisten.ListenAsync(ct: ct);
 
     [McpServerTool(Name = "stueckliste_verfuegbarkeit", ReadOnly = true)]
     [Description("Prüft, ob der Bestand für eine Anzahl Reparaturen nach dieser Stückliste reicht. Ohne Variante zählen nur die immer benötigten Teile.")]

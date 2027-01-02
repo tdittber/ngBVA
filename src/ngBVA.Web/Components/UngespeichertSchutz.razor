@@ -1,0 +1,74 @@
+@* Umschließt Ansichten mit einem SpeichernKnopf und fragt nach, bevor nicht gespeicherte Änderungen verloren gehen. *@
+@inject NavigationManager Navigation
+
+<NavigationLock ConfirmExternalNavigation="Offen" OnBeforeInternalNavigation="VorSeitenwechsel" />
+<CascadingValue Value="this" IsFixed>@ChildContent</CascadingValue>
+@if (_danach is not null)
+{
+    <PflegeDialog Titel="Änderungen verwerfen?" SpeichernText="Verwerfen" Speichern="VerwerfenAsync" Geschlossen="() => _danach = null">
+        <div>Die letzten Änderungen sind noch nicht gespeichert. Mit „Abbrechen“ bleiben sie stehen und lassen sich speichern.</div>
+    </PflegeDialog>
+}
+
+@code {
+    private SpeichernKnopf? _knopf;
+    private Func<Task>? _danach;
+    private bool _verwerfen;
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    /// <summary>Es gibt jetzt ungespeicherte Änderungen oder keine mehr.</summary>
+    [Parameter] public EventCallback Geaendert { get; set; }
+
+    public bool Offen { get; private set; }
+
+    /// <summary>Führt die Aktion aus, bei ungespeicherten Änderungen erst nach einer Rückfrage. Betrifft sie nur einen Teil der Ansicht, sagt offen, ob dort etwas ungespeichert ist.</summary>
+    public Task FragenAsync(Func<Task> aktion, bool? offen = null)
+    {
+        if (!(offen ?? Offen))
+            return aktion();
+        _danach = aktion;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    internal void Melden(SpeichernKnopf knopf, bool offen)
+    {
+        _knopf = knopf;
+        Setzen(offen);
+    }
+
+    // Beim Wechsel der Ansicht hat sich die neue schon gemeldet, bevor die alte verschwindet.
+    internal void Abmelden(SpeichernKnopf knopf)
+    {
+        if (_knopf == knopf)
+            Setzen(false);
+    }
+
+    private void Setzen(bool offen)
+    {
+        if (Offen == offen)
+            return;
+        Offen = offen;
+        StateHasChanged();
+        _ = Geaendert.InvokeAsync();
+    }
+
+    private async Task VerwerfenAsync()
+    {
+        _verwerfen = true;
+        await _danach!();
+        _verwerfen = false;
+    }
+
+    private async Task VorSeitenwechsel(LocationChangingContext wechsel)
+    {
+        if (!Offen || _verwerfen)
+            return;
+        wechsel.PreventNavigation();
+        await FragenAsync(() =>
+        {
+            Navigation.NavigateTo(wechsel.TargetLocation);
+            return Task.CompletedTask;
+        });
+    }
+}

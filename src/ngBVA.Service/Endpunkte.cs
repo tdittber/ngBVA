@@ -1,4 +1,3 @@
-using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using ngBVA.Daten;
 using ngBVA.Daten.Dienste;
@@ -23,6 +22,10 @@ public static class Endpunkte
         Lieferanten(api.MapGroup("/lieferanten").WithTags("Lieferanten"));
         LeistungKategorien(api.MapGroup("/leistungskategorien").WithTags("Leistungs-Kategorien"));
         Leistungen(api.MapGroup("/leistungen").WithTags("Leistungen"));
+        Kunden(api.MapGroup("/kunden").WithTags("Kunden"));
+        Auftraege(api.MapGroup("/auftraege").WithTags("Aufträge"));
+        Lebenslaeufe(api.MapGroup("/lebenslaeufe").WithTags("Lebensläufe"));
+        Pruefplaene(api.MapGroup("/pruefplaene").WithTags("Prüfpläne"));
         Dokumente(api.MapGroup("/dokumente").WithTags("Dokumente"));
         Drucklayouts(api.MapGroup("/drucklayouts").WithTags("Drucklayouts"));
         Druck(api.MapGroup("/druck").WithTags("Druck"));
@@ -81,10 +84,10 @@ public static class Endpunkte
     {
         g.MapGet("/{id:int}", async (int id, DokumentDienst dienst, CancellationToken ct) =>
             await dienst.DateiAsync(id, ct) is { } d ? Results.File(d.Datei, d.Typ, d.Name) : Results.NotFound());
-        g.MapPut("/{id:int}", async (int id, DokumentAenderung e, DokumentDienst dienst, CancellationToken ct) =>
-            await dienst.UmbenennenAsync(id, e.Name, ct) ? Results.NoContent() : Results.NotFound());
-        g.MapDelete("/{id:int}", async (int id, DokumentDienst dienst, CancellationToken ct) =>
-            await dienst.DeaktivierenAsync(id, ct) ? Results.NoContent() : Results.NotFound());
+        g.MapPut("/{id:int}", async (int id, DokumentAenderung e, DokumentDienst dienst, CancellationToken ct, string? benutzer = null) =>
+            await dienst.UmbenennenAsync(id, e.Name, benutzer, ct) ? Results.NoContent() : Results.NotFound());
+        g.MapDelete("/{id:int}", async (int id, DokumentDienst dienst, CancellationToken ct, string? benutzer = null) =>
+            await dienst.DeaktivierenAsync(id, benutzer, ct) ? Results.NoContent() : Results.NotFound());
     }
 
     private static void Drucklayouts(RouteGroupBuilder g)
@@ -109,6 +112,8 @@ public static class Endpunkte
             .WithSummary("Preisliste als PDF, mit den Leistungen aller untergeordneten Kategorien");
         g.MapGet("/drucklayouts/{id:int}", async (int id, DruckDienst dienst, CancellationToken ct) => AlsDatei(await dienst.VorschauAsync(id, ct)))
             .WithSummary("Vorschau eines Drucklayouts als PDF");
+        g.MapGet("/codes", async (DruckDienst dienst, CancellationToken ct, int[] ids, int? auftragId = null) => AlsDatei(await dienst.CodesAsync(auftragId, ids, ct)))
+            .WithSummary("Codes eines Auftrags oder einzelner Lebensläufe als PDF");
 
         static IResult AlsDatei(DruckDienst.Pdf? pdf) => pdf is null ? Results.NotFound() : Results.File(pdf.Inhalt, "application/pdf", pdf.Name);
     }
@@ -202,6 +207,10 @@ public static class Endpunkte
         g.MapPut("/{id:int}", (int id, StammEingabe e, BvaDbContext db, CancellationToken ct) =>
             AendernAsync<TeiEinheitKatalog>(db, id, e.AktivKz, k => k.Bezeichnung = Bezeichnung(e.Bezeichnung), ct));
 
+        g.MapGet("/einheiten", (BvaDbContext db, CancellationToken ct) => db.Einheiten
+            .Where(x => x.Katalog.AktivKz).OrderBy(x => x.Katalog.Bezeichnung).ThenBy(x => x.Faktor)
+            .Select(x => new EinheitAuswahl(x.Id, x.Bezeichnung, x.Katalog.Bezeichnung)).ToListAsync(ct))
+            .WithSummary("Einheiten aller aktiven Kataloge");
         g.MapGet("/{id:int}/einheiten", (int id, BvaDbContext db, CancellationToken ct) => db.Einheiten
             .Where(x => x.KatalogId == id).OrderBy(x => x.Faktor)
             .Select(x => new EinheitDto(x.Id, x.Bezeichnung, x.Faktor)).ToListAsync(ct));
@@ -220,6 +229,8 @@ public static class Endpunkte
                 throw new RegelverletzungException("Die Einheit ist Standardeinheit eines Merkmals und kann nicht gelöscht werden.");
             if (await db.TeilMerkmale.AnyAsync(t => t.EinheitId == einheitId, ct))
                 throw new RegelverletzungException("Die Einheit wird bei Teilen verwendet und kann nicht gelöscht werden.");
+            if (await db.Pruefschritte.AnyAsync(s => s.EinheitId == einheitId, ct))
+                throw new RegelverletzungException("Die Einheit wird in einem Prüfschritt verwendet und kann nicht gelöscht werden.");
             return await LoeschenAsync(db.Einheiten.Where(x => x.KatalogId == id && x.Id == einheitId), ct);
         });
     }
@@ -264,9 +275,7 @@ public static class Endpunkte
 
     private static void Stuecklisten(RouteGroupBuilder g)
     {
-        g.MapGet("", (BvaDbContext db, CancellationToken ct, bool auchInaktive = false) => db.Stuecklisten
-            .Where(s => auchInaktive || s.AktivKz).OrderBy(s => s.Bezeichnung)
-            .Select(StuecklisteDto).ToListAsync(ct));
+        g.MapGet("", (StuecklisteDienst dienst, CancellationToken ct, bool auchInaktive = false) => dienst.ListenAsync(auchInaktive, ct));
         g.MapPost("", (StuecklisteEingabe e, BvaDbContext db, CancellationToken ct) => AnlegenAsync(db,
             new TeiStueckliste { Bezeichnung = Bezeichnung(e.Bezeichnung), Beschreibung = e.Beschreibung, KategorieId = e.KategorieId, AktivKz = e.AktivKz ?? true }, ct));
         g.MapPut("/{id:int}", (int id, StuecklisteEingabe e, BvaDbContext db, CancellationToken ct) => AendernAsync<TeiStueckliste>(db, id, e.AktivKz,
@@ -292,13 +301,11 @@ public static class Endpunkte
 
     private static void StuecklisteKategorien(RouteGroupBuilder g)
     {
-        g.MapGet("", (BvaDbContext db, CancellationToken ct, bool auchInaktive = false) => db.StuecklisteKategorien
-            .Where(k => auchInaktive || k.AktivKz).OrderBy(k => k.Bezeichnung)
-            .Select(k => new StammDto(k.Id, k.Bezeichnung, k.AktivKz)).ToListAsync(ct));
-        g.MapPost("", (StammEingabe e, BvaDbContext db, CancellationToken ct) => AnlegenAsync(db,
-            new TeiStuecklisteKategorie { Bezeichnung = Bezeichnung(e.Bezeichnung), AktivKz = e.AktivKz ?? true }, ct));
-        g.MapPut("/{id:int}", (int id, StammEingabe e, BvaDbContext db, CancellationToken ct) =>
-            AendernAsync<TeiStuecklisteKategorie>(db, id, e.AktivKz, k => k.Bezeichnung = Bezeichnung(e.Bezeichnung), ct));
+        g.MapGet("", (StuecklisteDienst dienst, CancellationToken ct, bool auchInaktive = false) => dienst.KategorienAsync(auchInaktive, ct));
+        g.MapPost("", async (StuecklisteKategorieEingabe e, StuecklisteDienst dienst, CancellationToken ct) =>
+            Results.Created((string?)null, new NeueId((await dienst.KategorieSpeichernAsync(null, e, ct))!.Value)));
+        g.MapPut("/{id:int}", async (int id, StuecklisteKategorieEingabe e, StuecklisteDienst dienst, CancellationToken ct) =>
+            await dienst.KategorieSpeichernAsync(id, e, ct) is null ? Results.NotFound() : Results.NoContent());
     }
 
     private static void Lieferanten(RouteGroupBuilder g)
@@ -330,10 +337,89 @@ public static class Endpunkte
             await dienst.LeistungSpeichernAsync(id, e, ct) is null ? Results.NotFound() : Results.NoContent());
     }
 
-    private static string Bezeichnung(string? wert) => Pflichtfeld.Pruefen(wert, "Bezeichnung");
+    private static void Kunden(RouteGroupBuilder g)
+    {
+        g.MapGet("", (KundeDienst dienst, CancellationToken ct, bool auchInaktive = false) => dienst.AlleAsync(auchInaktive, ct));
+        g.MapPost("", async (KundeEingabe e, KundeDienst dienst, CancellationToken ct) =>
+            Results.Created((string?)null, new NeueId((await dienst.SpeichernAsync(null, e, ct))!.Value)));
+        g.MapPut("/{id:int}", async (int id, KundeEingabe e, KundeDienst dienst, CancellationToken ct) =>
+            await dienst.SpeichernAsync(id, e, ct) is null ? Results.NotFound() : Results.NoContent());
+    }
 
-    public static readonly Expression<Func<TeiStueckliste, StuecklisteDto>> StuecklisteDto = s =>
-        new StuecklisteDto(s.Id, s.Bezeichnung, s.Beschreibung, s.AktivKz, s.KategorieId, s.Kategorie!.Bezeichnung, s.GeaendertAm);
+    private static void Auftraege(RouteGroupBuilder g)
+    {
+        g.MapGet("", (AuftragDienst dienst, CancellationToken ct) => dienst.AlleAsync(ct));
+        g.MapGet("/{id:int}", async (int id, AuftragDienst dienst, CancellationToken ct) => OderNichtGefunden(await dienst.DetailAsync(id, ct)))
+            .WithSummary("Positionen und Dokumente eines Auftrags");
+        g.MapPost("", async (AuftragEingabe e, AuftragDienst dienst, CancellationToken ct) =>
+            Results.Created((string?)null, new NeueId((await dienst.SpeichernAsync(null, e, ct))!.Value)));
+        g.MapPut("/{id:int}", async (int id, AuftragEingabe e, AuftragDienst dienst, CancellationToken ct) =>
+            await dienst.SpeichernAsync(id, e, ct) is null ? Results.NotFound() : Results.NoContent());
+
+        g.MapPost("/{id:int}/positionen", async (int id, AuftragPosEingabe e, AuftragDienst dienst, CancellationToken ct) =>
+            await dienst.PositionSpeichernAsync(id, null, e, ct) is { } neu ? Results.Created((string?)null, new NeueId(neu)) : Results.NotFound());
+        g.MapPut("/{id:int}/positionen/{posId:int}", async (int id, int posId, AuftragPosEingabe e, AuftragDienst dienst, CancellationToken ct) =>
+            await dienst.PositionSpeichernAsync(id, posId, e, ct) is null ? Results.NotFound() : Results.NoContent());
+        g.MapDelete("/{id:int}/positionen/{posId:int}", async (int id, int posId, AuftragDienst dienst, CancellationToken ct) =>
+            await dienst.PositionEntfernenAsync(id, posId, ct) ? Results.NoContent() : Results.NotFound());
+        g.MapGet("/{id:int}/verfuegbarkeit", async (int id, AuftragDienst dienst, CancellationToken ct) => OderNichtGefunden(await dienst.BedarfAsync(id, ct)))
+            .WithSummary("Bedarf der noch nicht erledigten Positionen gegen den Bestand, nur immer benötigte Teile");
+        g.MapPost("/{id:int}/dokumente", async (int id, string name, DokumentArt art, HttpRequest anfrage, DokumentDienst dienst, CancellationToken ct, string? benutzer = null) =>
+            Results.Created((string?)null, new NeueId(await dienst.FuerAuftragAnlegenAsync(id, name, art, anfrage.Body, benutzer, ct))))
+            .WithSummary("Die Datei steht unverändert im Anfragetext");
+        g.MapPost("/{id:int}/eingang", async (int id, EingangEingabe e, LebenslaufDienst dienst, CancellationToken ct) => OderNichtGefunden(await dienst.EingangAsync(id, e, ct)))
+            .WithSummary("Erfasst eingegangene Komponenten und legt ihre Lebensläufe an");
+    }
+
+    private static void Lebenslaeufe(RouteGroupBuilder g)
+    {
+        g.MapGet("", (LebenslaufDienst dienst, CancellationToken ct) => dienst.AlleAsync(ct));
+        g.MapGet("/{id:int}", async (int id, LebenslaufDienst dienst, CancellationToken ct) => OderNichtGefunden(await dienst.DetailAsync(id, ct)))
+            .WithSummary("Vorgänge eines Lebenslaufs, der neueste zuerst");
+        g.MapGet("/nummern", (int anzahl, LebenslaufDienst dienst, CancellationToken ct) => dienst.NummernAsync(anzahl, ct))
+            .WithSummary("Vorschlag für die nächsten Nummern");
+        g.MapGet("/code/{code}", (string code, LebenslaufDienst dienst, CancellationToken ct) => dienst.MitCodeAsync(code, ct))
+            .WithSummary("Lebenslauf zu einem gescannten Code oder einer Nummer");
+        g.MapPut("/{id:int}", async (int id, LebenslaufEingabe e, LebenslaufDienst dienst, CancellationToken ct) =>
+            await dienst.SpeichernAsync(id, e, ct) ? Results.NoContent() : Results.NotFound());
+        g.MapPut("/{id:int}/vorgaenge/{vorgangId:int}", async (int id, int vorgangId, VorgangEingabe e, LebenslaufDienst dienst, CancellationToken ct) =>
+            await dienst.EingangAendernAsync(id, vorgangId, e, ct) ? Results.NoContent() : Results.NotFound());
+        g.MapDelete("/{id:int}/vorgaenge/{vorgangId:int}", async (int id, int vorgangId, LebenslaufDienst dienst, CancellationToken ct) =>
+            await dienst.VorgangZuruecknehmenAsync(id, vorgangId, ct) ? Results.NoContent() : Results.NotFound())
+            .WithSummary("Nimmt den letzten Vorgang zurück, nur Eingang, Versand oder Hinweis");
+        g.MapPost("/{id:int}/hinweise", async (int id, HinweisEingabe e, LebenslaufDienst dienst, CancellationToken ct) =>
+            await dienst.HinweisAnlegenAsync(id, e, ct) is { } neu ? Results.Created((string?)null, new NeueId(neu)) : Results.NotFound())
+            .WithSummary("Trägt einen Hinweis in den Lebenslauf ein");
+        g.MapPost("/{id:int}/vorgaenge/{vorgangId:int}/dokumente", async (int id, int vorgangId, string name, DokumentArt art, HttpRequest anfrage, DokumentDienst dienst, CancellationToken ct, string? benutzer = null) =>
+            await dienst.FuerVorgangAnlegenAsync(id, vorgangId, name, art, anfrage.Body, benutzer, ct) is { } neu ? Results.Created((string?)null, new NeueId(neu)) : Results.NotFound())
+            .WithSummary("Die Datei steht unverändert im Anfragetext");
+    }
+
+    private static void Pruefplaene(RouteGroupBuilder g)
+    {
+        g.MapGet("", (PruefplanDienst dienst, CancellationToken ct, bool auchInaktive = false) => dienst.AlleAsync(auchInaktive, ct))
+            .WithSummary("Alle Reparatur-Leistungen, auch ohne Prüfplan");
+        g.MapGet("/{leistungId:int}", async (int leistungId, PruefplanDienst dienst, CancellationToken ct) => OderNichtGefunden(await dienst.DetailAsync(leistungId, ct)))
+            .WithSummary("Prüfschritte und Dokumente zu einer Leistung");
+        g.MapPut("/{leistungId:int}", async (int leistungId, PruefplanEingabe e, PruefplanDienst dienst, CancellationToken ct) =>
+            await dienst.KopfSpeichernAsync(leistungId, e, ct) ? Results.NoContent() : Results.NotFound());
+        g.MapPost("/{leistungId:int}/schritte", async (int leistungId, PruefschrittEingabe e, PruefplanDienst dienst, CancellationToken ct) =>
+            await dienst.SchrittSpeichernAsync(leistungId, null, e, ct) is { } neu ? Results.Created((string?)null, new NeueId(neu)) : Results.NotFound());
+        g.MapPut("/{leistungId:int}/schritte/{schrittId:int}", async (int leistungId, int schrittId, PruefschrittEingabe e, PruefplanDienst dienst, CancellationToken ct) =>
+            await dienst.SchrittSpeichernAsync(leistungId, schrittId, e, ct) is null ? Results.NotFound() : Results.NoContent());
+        g.MapPut("/{leistungId:int}/schritte/{schrittId:int}/position", async (int leistungId, int schrittId, VerschiebenEingabe e, PruefplanDienst dienst, CancellationToken ct) =>
+            await dienst.VerschiebenAsync(leistungId, schrittId, e, ct) ? Results.NoContent() : Results.NotFound())
+            .WithSummary("Verschiebt einen Prüfschritt um eine Stelle");
+        g.MapPost("/{leistungId:int}/dokumente", (int leistungId, string name, DokumentArt art, HttpRequest anfrage, DokumentDienst dienst, CancellationToken ct, string? benutzer = null) =>
+            AnhaengenAsync(leistungId, null, name, art, anfrage, dienst, benutzer, ct)).WithSummary("Die Datei steht unverändert im Anfragetext");
+        g.MapPost("/{leistungId:int}/schritte/{schrittId:int}/dokumente", (int leistungId, int schrittId, string name, DokumentArt art, HttpRequest anfrage, DokumentDienst dienst, CancellationToken ct, string? benutzer = null) =>
+            AnhaengenAsync(leistungId, schrittId, name, art, anfrage, dienst, benutzer, ct)).WithSummary("Die Datei steht unverändert im Anfragetext");
+
+        static async Task<IResult> AnhaengenAsync(int leistungId, int? schrittId, string name, DokumentArt art, HttpRequest anfrage, DokumentDienst dienst, string? benutzer, CancellationToken ct) =>
+            await dienst.FuerPruefplanAnlegenAsync(leistungId, schrittId, name, art, anfrage.Body, benutzer, ct) is { } neu ? Results.Created((string?)null, new NeueId(neu)) : Results.NotFound();
+    }
+
+    private static string Bezeichnung(string? wert) => Pflichtfeld.Pruefen(wert, "Bezeichnung");
 
     private static MerkmalDto MerkmalDto(TeiMerkmal m) => new(m.Id, m.Bezeichnung, m.Typ, m.EinheitKatalogId, m.KatalogId, m.AktivKz, m.StandardEinheitId);
 

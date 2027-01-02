@@ -7,6 +7,13 @@ public interface IStammdatum
     bool AktivKz { get; set; }
 }
 
+/// <summary>Stammdatum, das mit seinesgleichen einen Baum bildet.</summary>
+public interface IBaumeintrag : IStammdatum
+{
+    int? ParentId { get; }
+    string Bezeichnung { get; }
+}
+
 public class TeiTeil : IStammdatum
 {
     public int Id { get; set; }
@@ -94,10 +101,12 @@ public class TeiStueckliste : IStammdatum
     public List<TeiStuecklistePos> Positionen { get; } = [];
 }
 
-/// <summary>Dient zum Filtern der Stücklisten.</summary>
-public class TeiStuecklisteKategorie : IStammdatum
+/// <summary>Baum zum Filtern der Stücklisten, z.B. Reparatur mit SMT darunter.</summary>
+public class TeiStuecklisteKategorie : IBaumeintrag
 {
     public int Id { get; set; }
+    public int? ParentId { get; set; }
+    public TeiStuecklisteKategorie? Parent { get; set; }
     public required string Bezeichnung { get; set; }
     public bool AktivKz { get; set; } = true;
 }

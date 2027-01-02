@@ -1,7 +1,7 @@
 namespace ngBVA.Daten.Entitaeten;
 
 /// <summary>Baum zur Gliederung der Leistungen, z.B. Reparatur mit SMT darunter.</summary>
-public class AufLeistungKategorie : IStammdatum
+public class AufLeistungKategorie : IBaumeintrag
 {
     public int Id { get; set; }
     public int? ParentId { get; set; }
@@ -29,5 +29,7 @@ public class AufLeistung : IStammdatum
     public decimal Preis { get; set; }
     /// <summary>Platz auf der Preisliste. Ohne Angabe am Ende.</summary>
     public int? Reihenfolge { get; set; }
+    /// <summary>Für die Kennung der Komponenten, nur bei Reparatur. Mehrere Leistungen dürfen dasselbe haben.</summary>
+    public string? Kuerzel { get; set; }
     public bool AktivKz { get; set; } = true;
 }

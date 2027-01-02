@@ -1,3 +1,97 @@
 @page "/auftraege"
+@inject ServiceClient Client
+@inject IJSRuntime Js
 
-<Platzhalter Titel="Aufträge">Hier entsteht die Auftragsverwaltung mit dem Reparatur-Ablauf.</Platzhalter>
+<StammListe @ref="_liste" T="AuftragDto" Spalten="Spalten" StartSortierung="Seit" StartId="AuftragId" SpaltenSpeicher="auftraege" Titel="Aufträge" NeuText="Neuer Auftrag" OhneInaktive
+            SuchText='x => $"{x.Nummer} {x.Kunde} {x.KundenAuftragNr} {x.Bemerkung}"' IstAktiv="_ => true" Schluessel="x => x.Id" Filter="Passt" Laden="LadenAsync">
+    <Filterleiste>
+        <div class="es-segmented" role="group" aria-label="Aufträge nach Status">
+            @foreach (var gruppe in Enum.GetValues<AuftragGruppe>())
+            {
+                <button type="button" name="gruppe-@gruppe" aria-pressed="@(_gruppe == gruppe ? "true" : "false")" @onclick="() => _gruppe = gruppe">@AuftragRegeln.Text(gruppe)@(gruppe == AuftragGruppe.Abgeschlossen ? null : $" ({_auftraege.Count(a => AuftragRegeln.Gruppe(a.Status) == gruppe)})")</button>
+            }
+            <button type="button" name="gruppe-alle" aria-pressed="@(_gruppe is null ? "true" : "false")" @onclick="() => _gruppe = null">Alle</button>
+        </div>
+    </Filterleiste>
+    <Details Context="x"><AuftragAnsicht @key="x.Id" Satz="x" Kunden="_kunden" Leistungen="_leistungen" Gemeldet="Melden" Geaendert="_ => _liste.AktualisierenAsync()" Eingegangen="ids => EingegangenAsync(x.Id, ids)" /></Details>
+    <NeuDetails><AuftragAnsicht Kunden="_kunden" Leistungen="_leistungen" Gemeldet="Melden" Geaendert="AngelegtAsync" /></NeuDetails>
+</StammListe>
+@if (_meldung is not null)
+{
+    <div @key="_meldungNummer" class="es-success-bar app-einblendung @(_codes is null ? null : "app-bleibt")" role="status">
+        @_meldung
+        @if (_codes is not null)
+        {
+            <a data-aktion="neue-codes" target="_blank" href="@_codes">Codes öffnen</a>
+            <button type="button" class="es-button es-button-compact" data-aktion="meldung-schliessen" @onclick="() => _meldung = null">Schließen</button>
+        }
+    </div>
+}
+
+@code {
+    private Spalte<AuftragDto>[] Spalten { get; } =
+    [
+        new("Nummer", x => x.Nummer),
+        new("Kunde", x => x.Kunde) { Fest = true },
+        new("Auftrag des Kunden", x => x.KundenAuftragNr),
+        new("Seit", x => x.StatusSeit) { Inhalt = x => b => b.AddContent(0, Zeit.Tag(x.StatusSeit).ToString("dd.MM.yyyy")) },
+        new("Status", x => x.Status) { Inhalt = x => b => b.AddContent(0, AuftragRegeln.Text(x.Status)) },
+        new("Erledigt", x => x.Positionen == 0 ? null : (decimal)x.Erledigt / x.Positionen) { Inhalt = x => b => b.AddContent(0, x.Positionen == 0 ? "–" : $"{x.Erledigt} von {x.Positionen}") },
+    ];
+
+    private StammListe<AuftragDto> _liste = null!;
+    private List<AuftragDto> _auftraege = [];
+    private List<KundeDto> _kunden = [];
+    private List<LeistungDto> _leistungen = [];
+    private AuftragGruppe? _gruppe = AuftragGruppe.InBearbeitung;
+    private string? _meldung;
+    private string? _codes;
+    private int _meldungNummer;
+
+    /// <summary>Gewählter Auftrag, wenn ein Link auf ihn führt.</summary>
+    [SupplyParameterFromQuery(Name = "auftrag")] public int? AuftragId { get; set; }
+
+    private async Task<List<AuftragDto>> LadenAsync(bool _)
+    {
+        var kunden = Client.HolenAsync<List<KundeDto>>("api/kunden?auchInaktive=true");
+        var leistungen = Client.HolenAsync<List<LeistungDto>>("api/leistungen?auchInaktive=true");
+        var auftraege = Client.HolenAsync<List<AuftragDto>>("api/auftraege");
+        await Task.WhenAll(kunden, leistungen, auftraege);
+        var erstesLaden = _auftraege.Count == 0;
+        (_kunden, _leistungen, _auftraege) = (await kunden, await leistungen, await auftraege);
+        if (erstesLaden && AuftragId is { } id)
+            GruppeAnpassen(id);
+        StateHasChanged();
+        return _auftraege;
+    }
+
+    private bool Passt(AuftragDto auftrag) => _gruppe is null || AuftragRegeln.Gruppe(auftrag.Status) == _gruppe;
+
+    // Bei jeder Meldung ein neues Element, damit die Einblendung wieder von vorn beginnt.
+    private void Melden(string text) => (_meldung, _codes, _meldungNummer) = (text, null, _meldungNummer + 1);
+
+    private async Task EingegangenAsync(int id, List<int> neueIds)
+    {
+        Melden(neueIds.Count switch { 0 => "Eingang erfasst.", 1 => "1 Lebenslauf angelegt.", _ => $"{neueIds.Count} Lebensläufe angelegt." });
+        if (neueIds.Count > 0)
+            _codes = $"druck/codes?{string.Join('&', neueIds.Select(n => $"ids={n}"))}";
+        await _liste.AktualisierenAsync();
+        GruppeAnpassen(id);
+        // Der Browser kann das neue Fenster blockieren, deshalb bleibt der Link in der Meldung stehen.
+        if (_codes is not null)
+            await Js.InvokeVoidAsync("open", _codes, "_blank");
+    }
+
+    // Der neue Auftrag soll sichtbar sein, auch wenn gerade eine andere Gruppe gefiltert ist.
+    private async Task AngelegtAsync(int id)
+    {
+        await _liste.AktualisierenAsync(id);
+        GruppeAnpassen(id);
+    }
+
+    private void GruppeAnpassen(int id)
+    {
+        if (_auftraege.Find(a => a.Id == id) is { } neu && !Passt(neu))
+            _gruppe = AuftragRegeln.Gruppe(neu.Status);
+    }
+}

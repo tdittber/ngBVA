@@ -1,0 +1,22 @@
+@* Speichern in der Titelzeile einer Ansicht, deshalb außerhalb des Formulars. Hervorgehoben und frei ist er nur, wenn es etwas zu speichern gibt. *@
+@implements IDisposable
+
+<button type="submit" form="@Formular" class="es-button es-button-compact @(Neu || Offen ? "es-button-primary" : null)" data-aktion="speichern" disabled="@(Laeuft || !Neu && !Offen)"
+        title="@(Neu || Offen ? null : "Keine Änderungen")">@(Neu ? "Anlegen" : "Speichern")</button>
+
+@code {
+    /// <summary>Id des Formulars.</summary>
+    [Parameter, EditorRequired] public string Formular { get; set; } = "";
+    /// <summary>Der Satz ist noch nicht angelegt.</summary>
+    [Parameter] public bool Neu { get; set; }
+    /// <summary>Es gibt Änderungen, die nicht gespeichert sind.</summary>
+    [Parameter, EditorRequired] public bool Offen { get; set; }
+    /// <summary>Daneben gibt es eine ungespeicherte Eingabe mit eigenem Knopf. Sie schaltet diesen nicht frei, geht aber auch nicht ohne Rückfrage verloren.</summary>
+    [Parameter] public bool AuchOffen { get; set; }
+    [Parameter] public bool Laeuft { get; set; }
+    [CascadingParameter] private UngespeichertSchutz? Schutz { get; set; }
+
+    protected override void OnParametersSet() => Schutz?.Melden(this, Offen || AuchOffen);
+
+    public void Dispose() => Schutz?.Abmelden(this);
+}

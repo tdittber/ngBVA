@@ -1,0 +1,19 @@
+@page "/stammdaten/pruefplanung"
+@inject ServiceClient Client
+
+<StammListe @ref="_liste" T="PruefplanDto" Spalten="_spalten" SpaltenSpeicher="pruefplanung" Titel="Prüfplanung" SuchText="x => x.Leistung" IstAktiv="x => x.AktivKz" Schluessel="x => x.LeistungId"
+            Laden="@(auchInaktive => Client.HolenAsync<List<PruefplanDto>>($"api/pruefplaene?auchInaktive={auchInaktive}"))">
+    <Details Context="x"><PruefplanAnsicht @key="x.LeistungId" Satz="x" Geaendert="() => _liste.AktualisierenAsync()" /></Details>
+</StammListe>
+
+@code {
+    private readonly Spalte<PruefplanDto>[] _spalten =
+    [
+        new("Leistung", x => x.Leistung),
+        new("Prüfschritte", x => x.GeaendertAm is null ? null : x.Schritte) { Inhalt = x => b => b.AddContent(0, x.GeaendertAm is null ? "–" : x.Schritte.ToString()) },
+        new("Eingangsprüfung", x => x.EingangspruefungKz ? "ja" : null),
+        new("Geändert", x => x.GeaendertAm) { Inhalt = x => b => b.AddContent(0, x.GeaendertAm is { } am ? $"{Zeit.Tag(am):dd.MM.yyyy}, {x.GeaendertVon}" : null) },
+    ];
+
+    private StammListe<PruefplanDto> _liste = null!;
+}

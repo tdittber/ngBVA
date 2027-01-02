@@ -361,16 +361,24 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         var familie = await FamilieAsync();
         await _client.AnlegenAsync("api/teile", new TeilEingabe(teilName, familie, "Elko"));
         await _client.AnlegenAsync("api/teile", new TeilEingabe(anderes, familie));
-        var kategorieId = await _client.AnlegenAsync("api/stuecklistenkategorien", new StammEingabe(kategorie));
-        await _client.AnlegenAsync("api/stuecklisten", new StuecklisteEingabe(Name("Ohne")));
+        var kategorieId = await _client.AnlegenAsync("api/stuecklistenkategorien", new StuecklisteKategorieEingabe(kategorie));
+        var unterkategorie = await _client.AnlegenAsync("api/stuecklistenkategorien", new StuecklisteKategorieEingabe(Name("Unter"), kategorieId));
+        var (ohne, unten) = (Name("Ohne"), Name("Unten"));
+        await _client.AnlegenAsync("api/stuecklisten", new StuecklisteEingabe(ohne));
+        await _client.AnlegenAsync("api/stuecklisten", new StuecklisteEingabe(unten, KategorieId: unterkategorie));
         var cut = Render<Stuecklisten>();
         string[] Zeilen() => [.. cut.FindAll(".app-teile tbody tr").Select(z => z.Children[1].TextContent)];
         cut.WaitForElement($"[name=kategorie-filter] option[value='{kategorieId}']");
         Assert.DoesNotContain("Bearbeiten", cut.Markup);
         Assert.Empty(cut.FindAll("input[name=spalte-Bezeichnung]"));
 
+        await cut.Find("[name=kategorie-filter]").ChangeAsync(unterkategorie.ToString());
+        Assert.Equal([unten], Zeilen());
+
         // Suche und Filter dürfen die neue Stückliste nicht verstecken.
         await cut.Find("[name=kategorie-filter]").ChangeAsync("0");
+        Assert.Contains(ohne, Zeilen());
+        Assert.DoesNotContain(unten, Zeilen());
         await cut.Find(".app-suche[type=search]").InputAsync("gibt es nicht");
         await cut.Find("[data-aktion=neu]").ClickAsync();
         Assert.Empty(cut.FindAll("[data-bereich=positionen]"));
@@ -382,8 +390,9 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         Assert.Equal(kategorieId, satz.KategorieId);
         Assert.Equal($"{satz.Id} · {name}", cut.Find(".app-detail h2").TextContent);
         Assert.Contains(name, Zeilen());
+        // Der Filter schließt Unterkategorien ein.
         await cut.Find("[name=kategorie-filter]").ChangeAsync(kategorieId.ToString());
-        Assert.Equal([name], Zeilen());
+        Assert.Equal(new[] { name, unten }.Order(), Zeilen().Order());
 
         Task<List<PositionDto>> Positionen() => _client.HolenAsync<List<PositionDto>>($"api/stuecklisten/{satz.Id}/positionen");
         Task Speichern() => cut.Find("[data-bereich=positionen] form").SubmitAsync();
@@ -518,6 +527,7 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
     [InlineData(typeof(Einheiten))]
     [InlineData(typeof(Lieferanten))]
     [InlineData(typeof(LeistungKategorien))]
+    [InlineData(typeof(Kunden))]
     public async Task Jede_Seite_oeffnet_ihren_Pflegedialog(Type seite)
     {
         var cut = Render(b => { b.OpenComponent(0, seite); b.CloseComponent(); });
@@ -890,7 +900,7 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         var seiten = typeof(MainLayout).Assembly.GetTypes()
             .SelectMany(t => t.GetCustomAttributes(typeof(RouteAttribute), false)).Select(r => ((RouteAttribute)r).Template);
         Assert.Equal(seiten.Order(), links.Order());
-        Assert.Equal(8, links.Count(l => l.StartsWith("/stammdaten/")));
+        Assert.Equal(10, links.Count(l => l.StartsWith("/stammdaten/")));
         Assert.Contains("/lagerorte", links);
         Assert.Contains("/leistungen", links);
     }
@@ -1072,6 +1082,29 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
     }
 
     [Fact]
+    public async Task Stuecklistenkategorie_unter_einer_anderen_anlegen_und_loesen()
+    {
+        var name = Name("SMT");
+        var oben = await _client.AnlegenAsync("api/stuecklistenkategorien", new StuecklisteKategorieEingabe(Name("Oben")));
+        var cut = Oeffnen<StuecklisteKategorieDialog>();
+        await cut.Find("[name=bezeichnung]").ChangeAsync(name);
+        await cut.Find("[name=parent]").ChangeAsync(oben.ToString());
+        await SpeichernAsync(cut);
+        async Task<StuecklisteKategorieDto> SatzAsync() => (await ListeAsync<StuecklisteKategorieDto>("stuecklistenkategorien")).Single(x => x.Bezeichnung == name);
+        var satz = await SatzAsync();
+        Assert.Equal(oben, satz.ParentId);
+        var seite = Render<StuecklisteKategorien>();
+        seite.WaitForAssertion(() => Assert.Contains("\u00A0" + name, seite.Find("table").TextContent));
+
+        var aendern = Oeffnen<StuecklisteKategorieDialog>(satz);
+        Assert.Empty(aendern.FindAll($"[name=parent] option[value='{satz.Id}']"));
+        Assert.Equal(oben.ToString(), aendern.Find("[name=parent]").GetAttribute("value"));
+        await aendern.Find("[name=parent]").ChangeAsync("");
+        await SpeichernAsync(aendern);
+        Assert.Null((await SatzAsync()).ParentId);
+    }
+
+    [Fact]
     public async Task Leistungskategorie_zeigt_die_geerbte_Leistungsart()
     {
         var name = Name("SMT");
@@ -1093,6 +1126,71 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         Assert.Equal(Leistungsart.Dienstleistung, (await ListeAsync<LeistungKategorieDto>("leistungskategorien")).Single(x => x.Id == satz.Id).Leistungsart);
     }
 
+    private static bool SpeichernFrei<T>(IRenderedComponent<T> cut) where T : IComponent => !cut.Find("[data-aktion=speichern]").HasAttribute("disabled");
+
+    /// <summary>Der Knopf ist erst nach einer Änderung frei und nach dem Zurücknehmen oder Speichern wieder gesperrt.</summary>
+    private static async Task SpeichernFolgtAenderungAsync<T>(IRenderedComponent<T> cut, string feld, string wert, string formular) where T : IComponent
+    {
+        cut.WaitForAssertion(() => Assert.False(SpeichernFrei(cut)));
+        // Schon beim Tippen, nicht erst beim Verlassen des Feldes.
+        await cut.Find(feld).InputAsync(wert);
+        // Beim Laden ist der Knopf ebenfalls gesperrt.
+        cut.WaitForAssertion(() => Assert.True(SpeichernFrei(cut)));
+        Assert.Contains("es-button-primary", cut.Find("[data-aktion=speichern]").ClassName);
+        await cut.Find(feld).ChangeAsync(wert);
+        Assert.True(SpeichernFrei(cut));
+        await cut.Find(feld).ChangeAsync("");
+        await cut.Find(feld).TriggerEventAsync("onfocusout", new FocusEventArgs());
+        Assert.False(SpeichernFrei(cut));
+        // Speichern mit Enter: Das Feld wird dabei nicht verlassen.
+        await cut.Find(feld).InputAsync(wert);
+        await cut.Find(feld).ChangeAsync(wert);
+        await cut.Find(formular).SubmitAsync();
+        cut.WaitForAssertion(() => Assert.False(SpeichernFrei(cut)));
+        Assert.Empty(cut.FindAll("[role=alert]"));
+    }
+
+    [Fact]
+    public async Task Speichern_ist_nur_nach_einer_Aenderung_moeglich()
+    {
+        var leistungId = await _client.AnlegenAsync("api/leistungen", new LeistungEingabe(Name("L"), 1, 195, Kuerzel: "8AT16"));
+        var leistung = (await ListeAsync<LeistungDto>("leistungen")).Single(x => x.Id == leistungId);
+        var kategorien = await ListeAsync<LeistungKategorieDto>("leistungskategorien");
+        var ansicht = Render<LeistungAnsicht>(p => p.Add(x => x.Satz, leistung).Add(x => x.Kategorien, kategorien).Add(x => x.Stuecklisten, []));
+        await SpeichernFolgtAenderungAsync(ansicht, "[name=rechnungstext]", "Text", "[data-bereich=leistung]");
+        // Ein abgelehntes Speichern lässt den Knopf frei.
+        await ansicht.Find("[name=kuerzel]").ChangeAsync("Ä");
+        await ansicht.Find("[data-bereich=leistung]").SubmitAsync();
+        ansicht.WaitForElement("[role=alert]");
+        Assert.True(SpeichernFrei(ansicht));
+        // Ein neuer Satz lässt sich immer anlegen.
+        Assert.True(SpeichernFrei(Render<LeistungAnsicht>(p => p.Add(x => x.Kategorien, kategorien).Add(x => x.Stuecklisten, []))));
+
+        var listeId = await _client.AnlegenAsync("api/stuecklisten", new StuecklisteEingabe(Name("SL")));
+        var stueckliste = (await ListeAsync<StuecklisteDto>("stuecklisten")).Single(x => x.Id == listeId);
+        await SpeichernFolgtAenderungAsync(Render<StuecklisteAnsicht>(p => p.Add(x => x.Satz, stueckliste).Add(x => x.Kategorien, [])), "[name=beschreibung]", "Text", "[data-bereich=kopf]");
+
+        var kunde = await _client.AnlegenAsync("api/kunden", new KundeEingabe(Name("Kunde"), new(Kuerzel(), Rechnungsverfahren: Rechnungsverfahren.Papier)));
+        var auftragId = await _client.AnlegenAsync("api/auftraege", new AuftragEingabe(kunde));
+        var pos = await _client.AnlegenAsync($"api/auftraege/{auftragId}/positionen", new AuftragPosEingabe(leistungId, 1));
+        var auftrag = (await ListeAsync<AuftragDto>("auftraege")).Single(x => x.Id == auftragId);
+        var kopf = Render<AuftragAnsicht>(p => p.Add(x => x.Satz, auftrag));
+        await SpeichernFolgtAenderungAsync(kopf, "[name=bemerkung]", "Text", "[data-bereich=kopf]");
+        // Der Status zählt auch, die Eingabezeile der Positionen hat ihren eigenen Knopf.
+        await kopf.Find("[name=menge]").ChangeAsync("7");
+        Assert.False(SpeichernFrei(kopf));
+        await kopf.Find("[name=status]").ChangeAsync("InArbeit");
+        Assert.True(SpeichernFrei(kopf));
+        await kopf.Find("[name=status]").ChangeAsync("Beauftragt");
+        Assert.False(SpeichernFrei(kopf));
+
+        var id = (await _client.EingangAsync(auftragId, new([new(pos)], [], "test"))).NeueIds[0];
+        var satz = (await ListeAsync<LebenslaufDto>("lebenslaeufe")).Single(x => x.Id == id);
+        var lebenslauf = Render<LebenslaufAnsicht>(p => p.Add(x => x.Satz, satz));
+        await SpeichernFolgtAenderungAsync(lebenslauf, "[name=seriennummer]", "SN 1", "form");
+        await SpeichernFolgtAenderungAsync(lebenslauf, "[name^=fehler-]", "LED aus", "form");
+    }
+
     [Fact]
     public async Task Leistung_anlegen_filtern_aendern_und_Preisliste_waehlen()
     {
@@ -1111,12 +1209,14 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         await cut.Find("[name=bezeichnung]").ChangeAsync(name);
         await cut.Find("[name=preis]").ChangeAsync("1195.5");
         await cut.Find("[name=reihenfolge]").ChangeAsync("10");
+        await cut.Find("[name=kuerzel]").ChangeAsync("8at16");
         await cut.Find("[name=reparaturtext]").ChangeAsync("Optokoppler getauscht");
         await cut.Find("[name=stueckliste]").ChangeAsync(liste.ToString());
         await cut.Find("[data-bereich=leistung]").SubmitAsync();
         cut.WaitForAssertion(() => Assert.Contains(name, cut.Find(".app-detail h2").TextContent));
         var satz = (await ListeAsync<LeistungDto>("leistungen")).Single(x => x.Bezeichnung == name);
         Assert.Equal((smt, 1195.5m, 10, "Optokoppler getauscht", liste), (satz.KategorieId, satz.Preis, satz.Reihenfolge, satz.ReparaturText, satz.StuecklisteId));
+        Assert.Equal("8AT16", satz.Kuerzel);
         Assert.Contains("1.195,50\u00A0€", cut.Find(".app-teile tbody").TextContent);
         Assert.Contains(fremd, Zeilen());
         await cut.Find("[name=kategorie-filter]").ChangeAsync("1");
@@ -1136,8 +1236,9 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         await cut.Find("[data-bereich=leistung]").SubmitAsync();
         cut.WaitForAssertion(() => Assert.Contains("keinen Reparatur-Text", cut.Find("[role=alert]").TextContent));
         await cut.Find("[name=reparaturtext]").ChangeAsync("");
+        await cut.Find("[name=kuerzel]").ChangeAsync("");
         await cut.Find("[name=stueckliste]").ChangeAsync("");
-        Assert.Empty(cut.FindAll("[name=reparaturtext], [name=stueckliste]"));
+        Assert.Empty(cut.FindAll("[name=reparaturtext], [name=stueckliste], [name=kuerzel]"));
         await cut.Find("[data-bereich=leistung]").SubmitAsync();
         cut.WaitForAssertion(() => Assert.Contains("Gespeichert", cut.Find("[role=status]").TextContent));
         Assert.Equal(3, (await ListeAsync<LeistungDto>("leistungen")).Single(x => x.Bezeichnung == name).KategorieId);
@@ -1238,12 +1339,144 @@ public class DialogTests : BunitContext, IClassFixture<ServiceFixture>
         Assert.DoesNotContain(name, cut.Find(".app-teile").TextContent);
     }
 
-    [Theory]
-    [InlineData(typeof(Auftraege))]
-    public void Fehlende_Seite_zeigt_Platzhalter(Type seite)
+    /// <summary>Eindeutiges Kürzel, es darf nur aus Buchstaben bestehen.</summary>
+    private static string Kuerzel() => string.Concat(Guid.NewGuid().ToString("N").Select(c => (char)(c <= '9' ? c - '0' + 'A' : c - 'a' + 'K')));
+
+    [Fact]
+    public async Task Kunde_und_Standort_mit_abweichender_Lieferanschrift()
     {
-        var cut = Render(b => { b.OpenComponent(0, seite); b.CloseComponent(); });
-        Assert.Contains("In Vorbereitung", cut.Markup);
-        Assert.Empty(cut.FindAll("button"));
+        var (name, kuerzel) = (Name("Muster"), Kuerzel());
+        async Task<KundeDto> SatzAsync(string gesucht) => (await ListeAsync<KundeDto>("kunden")).Single(x => x.Name == gesucht);
+        var cut = Oeffnen<KundeDialog>();
+        Assert.Empty(cut.FindAll("[name^=abweichend], [data-bereich=name-oben]"));
+        await cut.Find("[name=bezeichnung]").ChangeAsync(name);
+        await cut.Find("[name=kuerzel]").ChangeAsync(kuerzel);
+        await cut.Find("[name=rechnungsverfahren]").ChangeAsync("Email");
+        await SpeichernAsync(cut, false);
+        Assert.Contains("E-Mail-Adresse", cut.Find("[role=alert]").TextContent);
+        await cut.Find("[name=rechnungemail]").ChangeAsync("a@example.com");
+        await cut.Find("[name=lieferanschrift]").ChangeAsync("Tor 1");
+        await SpeichernAsync(cut);
+        var oben = await SatzAsync(name);
+        Assert.Equal(Rechnungsverfahren.Email, oben.Eigene.Rechnungsverfahren);
+
+        var standort = Name("Werk");
+        cut = Oeffnen<KundeDialog>();
+        await cut.Find("[name=bezeichnung]").ChangeAsync(standort);
+        await cut.Find("[name=parent]").ChangeAsync(oben.Id.ToString());
+        // Der Name des Hauptkunden steht fest vor dem Feld.
+        Assert.Equal(name, cut.Find("[data-bereich=name-oben]").TextContent);
+        Assert.Equal(("Tor 1", true), (cut.Find("[name=lieferanschrift]").GetAttribute("value"), cut.Find("[name=lieferanschrift]").HasAttribute("disabled")));
+        await cut.Find("[name=abweichend-lieferanschrift]").ChangeAsync(true);
+        Assert.False(cut.Find("[name=lieferanschrift]").HasAttribute("disabled"));
+        await cut.Find("[name=lieferanschrift]").ChangeAsync("");
+        await SpeichernAsync(cut, false);
+        Assert.Contains("angekreuzte Angabe", cut.Find("[role=alert]").TextContent);
+        await cut.Find("[name=lieferanschrift]").ChangeAsync("Tor 3");
+        await SpeichernAsync(cut);
+        var satz = await SatzAsync(standort);
+        Assert.Equal((oben.Id, new KundeAngaben(Lieferanschrift: "Tor 3"), $"{name} {standort}"), (satz.ParentId!.Value, satz.Eigene, satz.Anzeigename));
+
+        // Die Liste und die Auswahl im Auftrag zeigen den ganzen Namen.
+        var liste = Render<Kunden>();
+        liste.WaitForAssertion(() => Assert.Contains($"{name} {standort}", liste.Find("tbody").TextContent));
+        var auftrag = Render<AuftragAnsicht>(p => p.Add(a => a.Kunden, [oben, satz]));
+        Assert.Equal($"{name} {standort}", auftrag.Find($"[name=kunde] option[value='{satz.Id}']").TextContent.Trim());
+
+        cut = Oeffnen<KundeDialog>(satz);
+        Assert.Equal((name, standort), (cut.Find("[data-bereich=name-oben]").TextContent, cut.Find("[name=bezeichnung]").GetAttribute("value")));
+        Assert.Empty(cut.FindAll($"[name=parent] option[value='{satz.Id}']"));
+        Assert.True(cut.Find("[name=abweichend-lieferanschrift]").HasAttribute("checked"));
+        Assert.False(cut.Find("[name=abweichend-kuerzel]").HasAttribute("checked"));
+        await cut.Find("[name=abweichend-lieferanschrift]").ChangeAsync(false);
+        await SpeichernAsync(cut);
+        Assert.Equal((new KundeAngaben(), "Tor 1"), ((await SatzAsync(standort)).Eigene, (await SatzAsync(standort)).Wirksam.Lieferanschrift));
+    }
+
+    [Fact]
+    public async Task Auftrag_vom_Anlegen_bis_zum_Abschluss()
+    {
+        var (kundeName, leistungName, bestellung) = (Name("Kunde"), Name("L"), Name("B"));
+        var kunde = await _client.AnlegenAsync("api/kunden", new KundeEingabe(kundeName, new(Kuerzel(), Rechnungsverfahren: Rechnungsverfahren.Papier)));
+        var leistung = await _client.AnlegenAsync("api/leistungen", new LeistungEingabe(leistungName, 1, 195));
+        var fremd = Name("Fremd");
+        await _client.AnlegenAsync("api/auftraege", new AuftragEingabe(kunde, AuftragStatus.InArbeit, fremd));
+        var cut = Render<Auftraege>();
+        bool InListe(string text) => cut.FindAll(".app-teile tbody tr").Any(z => z.TextContent.Contains(text));
+        string Gedrueckt() => cut.Find(".es-segmented [aria-pressed=true]").GetAttribute("name")!;
+        void Meldung(string text) => cut.WaitForAssertion(() => Assert.Contains(text, cut.Find(".app-einblendung").TextContent));
+
+        // Morgens stehen zuerst die Aufträge in Bearbeitung da, der älteste oben.
+        cut.WaitForAssertion(() => Assert.True(InListe(fremd)));
+        Assert.Equal("gruppe-InBearbeitung", Gedrueckt());
+        Assert.Contains(cut.FindAll(".app-teile th[aria-sort=ascending]"), k => k.TextContent.StartsWith("Seit"));
+        Assert.DoesNotContain("Auch inaktive", cut.Markup);
+
+        await cut.Find("[data-aktion=neu]").ClickAsync();
+        Assert.Empty(cut.FindAll("[data-bereich=positionen]"));
+        await cut.Find("[name=kunde]").ChangeAsync(kunde.ToString());
+        await cut.Find("[name=kundenauftrag]").ChangeAsync(bestellung);
+        // Vorbelegt mit heute, nur ein Angebot hat noch keinen Auftragseingang.
+        var heute = Zeit.Tag(DateTime.UtcNow);
+        string? Eingang() => cut.Find("[name=auftragseingang]").GetAttribute("value");
+        Assert.Equal(heute.ToString("yyyy-MM-dd"), Eingang());
+        await cut.Find("[name=status]").ChangeAsync("Angeboten");
+        Assert.True(string.IsNullOrEmpty(Eingang()));
+        await cut.Find("[name=status]").ChangeAsync("Beauftragt");
+        await cut.Find("[data-bereich=kopf]").SubmitAsync();
+        cut.WaitForElement("[data-bereich=positionen]");
+        Meldung("angelegt");
+        Assert.Equal(heute, (await ListeAsync<AuftragDto>("auftraege")).Single(a => a.KundenAuftragNr == bestellung).Auftragseingang);
+        Assert.Equal("gruppe-Offen", Gedrueckt());
+        Assert.True(InListe(bestellung));
+        Assert.False(InListe(fremd));
+        Assert.True(cut.Find("[data-aktion=bauteile]").HasAttribute("disabled"));
+
+        // Der Preis kommt aus der Leistung und lässt sich ändern.
+        await cut.Find("[name=leistung]").ChangeAsync(leistung.ToString());
+        Assert.Equal("195", cut.Find("[name=preis]").GetAttribute("value")!.Split('.')[0]);
+        await cut.Find("[name=menge]").ChangeAsync("4");
+        await cut.Find("[name=preis]").ChangeAsync("300.5");
+        await cut.Find("[data-bereich=positionen] form").SubmitAsync();
+        cut.WaitForAssertion(() => Assert.Equal("1.202,00\u00A0€", cut.Find("[data-bereich=summe]").TextContent));
+        cut.WaitForAssertion(() => Assert.Contains("0 von 1", cut.Find(".app-teile tbody").TextContent));
+        await cut.Find("[data-bereich=positionen] tbody input[type=checkbox]").ChangeAsync(true);
+        cut.WaitForAssertion(() => Assert.Contains("1 von 1", cut.Find(".app-teile tbody").TextContent));
+
+        await cut.Find("[data-aktion=bauteile]").ClickAsync();
+        cut.WaitForAssertion(() => Assert.Contains("keine Teile benötigt", cut.Find("dialog").TextContent));
+        await cut.Find("dialog [data-aktion=abbrechen]").ClickAsync();
+        Assert.Empty(cut.FindAll("dialog"));
+
+        await cut.Find("[data-aktion=pdf-neu]").ClickAsync();
+        cut.WaitForElement("dialog input[type=file]");
+        cut.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromBinary([.. "%PDF-1.7"u8], "Bestellung.pdf"));
+        await cut.Find("dialog form").SubmitAsync();
+        cut.WaitForAssertion(() => Assert.Contains("Bestellung", cut.Find("[data-bereich=dokumente]").TextContent));
+
+        // Der nächste Schritt führt durch alle Status. Der Auftrag wechselt dabei die Gruppe.
+        async Task WeiterAsync(string status, string gruppe)
+        {
+            await cut.Find("[data-aktion=naechster-status]").ClickAsync();
+            Meldung($"ist jetzt {status}");
+            await cut.Find($"[name=gruppe-{gruppe}]").ClickAsync();
+            cut.WaitForAssertion(() => Assert.True(InListe(bestellung)));
+            cut.WaitForElement("[data-bereich=positionen]");
+        }
+        await WeiterAsync("in Arbeit", "InBearbeitung");
+        await WeiterAsync("versendet", "InBearbeitung");
+        await WeiterAsync("abgerechnet", "Abgeschlossen");
+        Assert.Empty(cut.FindAll("[data-aktion=naechster-status], [data-bereich=positionen] form"));
+        Assert.True(cut.Find("[data-bereich=positionen] tbody input[type=checkbox]").HasAttribute("disabled"));
+
+        // Zurücksetzen geht über die Auswahl, danach sind die Positionen wieder frei.
+        await cut.Find("[name=status]").ChangeAsync("InArbeit");
+        await cut.Find("[data-bereich=kopf]").SubmitAsync();
+        Meldung("ist jetzt in Arbeit");
+        await cut.Find("[name=gruppe-alle]").ClickAsync();
+        await cut.WaitForElement("[data-bereich=positionen] tbody tr").ClickAsync();
+        await cut.Find("[data-aktion=position-entfernen]").ClickAsync();
+        await cut.WaitForElement("dialog form").SubmitAsync();
+        cut.WaitForAssertion(() => Assert.Contains("Noch keine Positionen", cut.Find("[data-bereich=positionen]").TextContent));
     }
 }

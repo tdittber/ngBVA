@@ -1,0 +1,67 @@
+@* Dokumente und Bilder zu einem Satz, z.B. die Bestellung eines Auftrags. *@
+@inject ServiceClient Client
+@inject Sitzung Sitzung
+
+<div class="app-abschnitt app-waehlbar" data-bereich="@Bereich">
+    <div class="app-detail-kopf">
+        <h3 class="es-card-title">@Titel</h3>
+        <div class="app-kartenaktionen app-rechts">
+            <button type="button" class="es-button es-button-compact" data-aktion="pdf-neu" @onclick="() => Oeffnen(null, DokumentArt.Pdf)">PDF anhängen</button>
+            <button type="button" class="es-button es-button-compact" data-aktion="bild-neu" @onclick="() => Oeffnen(null, DokumentArt.Bild)">Bild anhängen</button>
+        </div>
+    </div>
+    @if (Dokumente.Count == 0)
+    {
+        <div class="es-hint">Noch keine Dokumente vorhanden.</div>
+    }
+    else
+    {
+        <table class="es-table">
+            <tbody>
+                @foreach (var dokument in Dokumente)
+                {
+                    <tr @key="dokument.Id">
+                        <td><a href="dokumente/@dokument.Id" target="_blank" title="In neuem Tab öffnen">@dokument.Name</a></td>
+                        <td class="app-aktion">
+                            <button type="button" class="es-button es-button-compact" data-aktion="dokument-aendern" @onclick="() => Oeffnen(dokument, dokument.Art)">Umbenennen</button>
+                            <button type="button" class="es-button es-button-compact" data-aktion="dokument-entfernen" @onclick="() => _entfernen = dokument">Entfernen</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+@if (_offen)
+{
+    <DokumentDialog Ziel="@Ziel" Art="_art" Satz="_satz" Geschlossen="GeschlossenAsync" />
+}
+else if (_entfernen is not null)
+{
+    <PflegeDialog Titel="Dokument entfernen" SpeichernText="Entfernen" Speichern="@(() => Client.LoeschenAsync($"api/dokumente/{_entfernen.Id}?{Sitzung.AlsParameter}"))" Geschlossen="GeschlossenAsync">
+        <div>Soll „@_entfernen.Name“ entfernt werden?</div>
+    </PflegeDialog>
+}
+
+@code {
+    private bool _offen;
+    private DokumentArt _art;
+    private DokumentZeile? _satz;
+    private DokumentZeile? _entfernen;
+
+    [Parameter] public string Titel { get; set; } = "Dokumente";
+    /// <summary>Unterscheidet mehrere Listen auf einer Seite.</summary>
+    [Parameter] public string Bereich { get; set; } = "dokumente";
+    /// <summary>Adresse zum Hochladen, z.B. api/auftraege/5/dokumente.</summary>
+    [Parameter, EditorRequired] public string Ziel { get; set; } = "";
+    [Parameter, EditorRequired] public List<DokumentZeile> Dokumente { get; set; } = [];
+    [Parameter] public EventCallback Geaendert { get; set; }
+
+    private void Oeffnen(DokumentZeile? satz, DokumentArt art) => (_offen, _satz, _art) = (true, satz, art);
+
+    private Task GeschlossenAsync()
+    {
+        (_offen, _entfernen) = (false, null);
+        return Geaendert.InvokeAsync();
+    }
+}

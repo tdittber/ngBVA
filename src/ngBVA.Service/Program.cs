@@ -9,6 +9,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddDbContext<BvaDbContext>((sp, o) => o.UseNpgsql(
     sp.GetRequiredService<IConfiguration>().GetConnectionString("Ngbva")
     ?? throw new InvalidOperationException("ConnectionStrings:Ngbva fehlt.")));
+builder.Services.AddScoped<AuftragDienst>();
+builder.Services.AddSingleton(sp => new AuftragEinstellungen(sp.GetRequiredService<IConfiguration>().GetValue("Auftrag:ErsteNummer", 1)));
 builder.Services.AddScoped<BuchungDienst>();
 builder.Services.AddScoped<DokumentDienst>();
 builder.Services.AddSingleton(sp => new DokumentAblage(sp.GetRequiredService<IConfiguration>()["Dokumente:Pfad"]
@@ -23,8 +25,11 @@ builder.Services.AddHttpClient<GotenbergClient>((sp, http) =>
     http.Timeout = TimeSpan.FromSeconds(15);
 });
 builder.Services.AddScoped<FamilieDienst>();
+builder.Services.AddScoped<KundeDienst>();
+builder.Services.AddScoped<LebenslaufDienst>();
 builder.Services.AddScoped<LeistungDienst>();
 builder.Services.AddScoped<MerkmalDienst>();
+builder.Services.AddScoped<PruefplanDienst>();
 builder.Services.AddScoped<StuecklisteDienst>();
 builder.Services.AddScoped<TeileDienst>();
 

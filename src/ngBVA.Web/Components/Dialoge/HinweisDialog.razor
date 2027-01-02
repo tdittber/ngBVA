@@ -1,0 +1,27 @@
+@* Erfasst einen Hinweis im Lebenslauf. Dokumente werden danach am Eintrag angehängt. *@
+@inject ServiceClient Client
+@inject Sitzung Sitzung
+
+<PflegeDialog Titel="@($"Hinweis zu {Satz.Kennung}")" SpeichernText="Hinzufügen" Gesperrt="string.IsNullOrWhiteSpace(_text)" Speichern="SpeichernAsync" Geschlossen="Geschlossen">
+    <label class="es-field"><span class="es-label">Hinweis</span><textarea class="es-input" name="hinweis" rows="4" autofocus @bind="_text" @bind:event="oninput"></textarea></label>
+    <label class="es-field"><span class="es-label">Benutzer</span><input class="es-input" name="benutzer" required @bind="_benutzer" /></label>
+</PflegeDialog>
+
+@code {
+    private string _text = "";
+    private string _benutzer = "";
+
+    [Parameter, EditorRequired] public LebenslaufDto Satz { get; set; } = null!;
+    /// <summary>Der Hinweis ist gespeichert. Liefert die Id des neuen Vorgangs.</summary>
+    [Parameter] public EventCallback<int> Angelegt { get; set; }
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    protected override void OnInitialized() => _benutzer = Sitzung.Benutzer;
+
+    private async Task SpeichernAsync()
+    {
+        var id = await Client.AnlegenAsync($"api/lebenslaeufe/{Satz.Id}/hinweise", new HinweisEingabe(_text, _benutzer));
+        Sitzung.Benutzer = _benutzer.Trim();
+        await Angelegt.InvokeAsync(id);
+    }
+}

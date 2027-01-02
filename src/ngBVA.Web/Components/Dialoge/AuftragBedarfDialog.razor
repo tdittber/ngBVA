@@ -1,0 +1,53 @@
+@* Vergleicht den Bedarf eines Auftrags mit dem Bestand. *@
+@inject ServiceClient Client
+
+<PflegeDialog Breit Titel="@($"Bauteile für Auftrag {Auftrag.Nummer}")" Laden="LadenAsync" Geschlossen="Geschlossen">
+    @if (_bedarf is not null)
+    {
+        @if (_bedarf.Teile.Count == 0)
+        {
+            <div class="es-info-bar">Für die offenen Positionen werden keine Teile benötigt.</div>
+        }
+        else
+        {
+            var fehlend = _bedarf.Teile.Count(t => t.Fehlt > 0);
+            <div class="@(fehlend == 0 ? "es-success-bar" : "es-warning-bar")" role="status">
+                @(fehlend == 0 ? "Alle Teile sind in ausreichender Menge vorhanden." : $"{fehlend} von {_bedarf.Teile.Count} Teilen {(fehlend == 1 ? "ist" : "sind")} nicht in ausreichender Menge vorhanden.")
+            </div>
+        }
+        @if (_bedarf.OhneStueckliste.Count > 0)
+        {
+            <div class="es-warning-bar" data-bereich="ohne-stueckliste">Nicht geprüft, weil eine Stückliste mit immer benötigten Teilen fehlt: @string.Join(", ", _bedarf.OhneStueckliste)</div>
+        }
+        @if (_bedarf.Teile.Count > 0)
+        {
+            <div class="es-table-frame">
+                <table class="es-table" data-bereich="bedarf">
+                    <thead><tr><th>Teil</th><th class="es-number">Benötigt</th><th class="es-number">Bestand</th><th class="es-number">Fehlt</th><th>Lagerorte</th></tr></thead>
+                    <tbody>
+                        @foreach (var teil in _bedarf.Teile)
+                        {
+                            <tr @key="teil.TeilId">
+                                <td>@teil.Teil</td>
+                                <td class="es-number">@ZahlEingabe.Anzeigen(teil.Benoetigt)</td>
+                                <td class="es-number">@ZahlEingabe.Anzeigen(teil.Bestand)</td>
+                                <td class="es-number">@if (teil.Fehlt > 0) { <span class="es-badge es-badge-error">@ZahlEingabe.Anzeigen(teil.Fehlt)</span> }</td>
+                                <td>@string.Join(", ", teil.Lagerorte.Select(o => $"{o.Lagerort} ({ZahlEingabe.Anzeigen(o.Bestand)})"))</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        <div class="es-hint">Bedarf aller noch nicht erledigten Positionen, nur immer benötigte Teile. Andere Aufträge sind nicht berücksichtigt.</div>
+    }
+</PflegeDialog>
+
+@code {
+    private AuftragBedarf? _bedarf;
+
+    [Parameter, EditorRequired] public AuftragDto Auftrag { get; set; } = null!;
+    [Parameter] public EventCallback Geschlossen { get; set; }
+
+    private async Task LadenAsync() => _bedarf = await Client.HolenAsync<AuftragBedarf>($"api/auftraege/{Auftrag.Id}/verfuegbarkeit");
+}

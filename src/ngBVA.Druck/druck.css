@@ -183,3 +183,34 @@ th, td {
 .preisliste .text {
     white-space: pre-line;
 }
+
+/* Bogen ohne Seitenrand: 3 x 8 Felder, zusammen 210 x 296 mm. */
+.codebogen {
+    display: grid;
+    grid-template-columns: repeat(3, 70mm);
+    grid-auto-rows: 37mm;
+}
+
+.codebogen:not(:last-child) {
+    break-after: page;
+}
+
+.code {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 4mm;
+    padding: 5mm;
+    overflow: hidden;
+}
+
+.code svg {
+    flex: none;
+    width: 15mm;
+    height: 15mm;
+}
+
+.code span {
+    font-size: 9pt;
+    overflow-wrap: anywhere;
+}

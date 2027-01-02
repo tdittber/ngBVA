@@ -1,0 +1,14 @@
+@* Überschrift mit Pfeil, die den Bereich mit der angegebenen Id auf- und zuklappt. *@
+
+<button type="button" class="app-klappknopf" data-aktion="klappen" aria-expanded="@(Offen ? "true" : "false")" aria-controls="@Bereich" @onclick="() => OffenChanged.InvokeAsync(!Offen)">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+    @ChildContent
+</button>
+
+@code {
+    /// <summary>Id des Bereichs, der auf- und zugeklappt wird.</summary>
+    [Parameter, EditorRequired] public string Bereich { get; set; } = null!;
+    [Parameter] public bool Offen { get; set; }
+    [Parameter] public EventCallback<bool> OffenChanged { get; set; }
+    [Parameter, EditorRequired] public RenderFragment ChildContent { get; set; } = null!;
+}

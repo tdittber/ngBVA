@@ -1,0 +1,376 @@
+@* Kopfdaten, Positionen und Dokumente eines Auftrags. Ohne Satz wird ein neuer angelegt, alles Weitere gibt es danach. Mit @key je Auftrag verwenden. *@
+@inject ServiceClient Client
+@inject Sitzung Sitzung
+
+<section class="app-detail app-auftrag" aria-label="@Titel">
+    <div class="app-detail-kopf">
+        <h2 class="es-section-title">@Titel</h2>
+        @if (Satz is not null)
+        {
+            <span class="es-hint">angelegt am @Satz.Anlagedatum.ToString("dd.MM.yyyy")</span>
+        }
+        <div class="app-kartenaktionen app-rechts">
+            @if (Satz is not null)
+            {
+                <Menue Id="auftrag-menue">
+                    @if (!Gesperrt && Reparaturen.Count > 0)
+                    {
+                        <button type="button" class="es-button" data-aktion="eingang" disabled="@_laeuft" @onclick="() => _eingangOffen = true">Eingang erfassen</button>
+                    }
+                    @if (_detail?.Positionen.Exists(p => p.Eingegangen > 0) == true)
+                    {
+                        <a class="es-button" data-aktion="codes" target="_blank" href="druck/codes?auftragId=@Satz.Id">Codes drucken</a>
+                    }
+                    <button type="button" class="es-button" data-aktion="bauteile" disabled="@(_detail is not { Positionen.Count: > 0 })" @onclick="() => _bedarf = true">Bauteile prüfen</button>
+                    @if (AuftragRegeln.Naechster(Satz.Status) is { } naechster)
+                    {
+                        <button type="button" class="es-button" data-aktion="naechster-status" disabled="@_laeuft" @onclick="() => WeiterAsync(naechster)">Als @AuftragRegeln.Text(naechster) markieren</button>
+                    }
+                </Menue>
+            }
+            <SpeichernKnopf Formular="auftrag-kopf" Neu="Satz is null" Offen="(Satz?.Status ?? AuftragStatus.Beauftragt) != _status || _aenderung.Offen(Stand)" Laeuft="_laeuft" />
+        </div>
+    </div>
+    @if (_fehler is not null)
+    {
+        <div class="es-error-bar" role="alert">@_fehler</div>
+    }
+    <form id="auftrag-kopf" class="app-leistungsfelder" data-bereich="kopf" @onsubmit="() => AusfuehrenAsync(KopfSpeichernAsync)" @onsubmit:preventDefault @oninput="_aenderung.Getippt" @onfocusout="_aenderung.Verlassen">
+        <label class="es-field">
+            <span class="es-label">Kunde</span>
+            <select class="es-input" name="kunde" required @ref="_kundeFeld" @bind="_kundeId">
+                <option value="">Bitte wählen</option>
+                @foreach (var knoten in KundeBaum.Sortieren(Kunden.FindAll(k => k.AktivKz || k.Id == Satz?.KundeId)))
+                {
+                    <option value="@knoten.Kunde.Id">@knoten.Eingerueckt</option>
+                }
+            </select>
+        </label>
+        <label class="es-field"><span class="es-label">Auftrag des Kunden</span><input class="es-input" name="kundenauftrag" placeholder="Bestellnummer" @bind="_kundenAuftragNr" /></label>
+        <label class="es-field"><span class="es-label">Auftragseingang</span><input class="es-input" type="date" name="auftragseingang" @bind="_eingang" /></label>
+        <label class="es-field">
+            <span class="es-label">Status</span>
+            <select class="es-input" name="status" @bind="_status" @bind:after="StatusGewechselt">
+                @foreach (var gruppe in Enum.GetValues<AuftragStatus>().GroupBy(AuftragRegeln.Gruppe))
+                {
+                    <optgroup label="@AuftragRegeln.Text(gruppe.Key)">
+                        @foreach (var status in gruppe)
+                        {
+                            <option value="@status">@AuftragRegeln.Text(status)</option>
+                        }
+                    </optgroup>
+                }
+            </select>
+        </label>
+        <label class="es-field app-volle-breite"><span class="es-label">Bemerkung</span><textarea class="es-input" name="bemerkung" rows="2" @bind="_bemerkung"></textarea></label>
+    </form>
+    @if (Satz is null)
+    {
+        <div class="es-hint">Positionen und Dokumente lassen sich hinzufügen, sobald der Auftrag angelegt ist.</div>
+    }
+    else if (_detail is not null)
+    {
+        <div class="app-abschnitt app-waehlbar" data-bereich="positionen">
+            <h3 class="es-card-title">Positionen</h3>
+            @if (_detail.Positionen.Count == 0)
+            {
+                <div class="es-hint">Noch keine Positionen vorhanden.</div>
+            }
+            else
+            {
+                <div class="app-tabelle-rollen">
+                    <table class="es-table">
+                        <thead><tr><th>Leistung</th><th class="es-number">Menge</th><th class="es-number">Eingegangen</th><th class="es-number">Preis netto</th><th class="es-number">Gesamt</th><th>Pos. Kunde</th><th>Erledigt</th></tr></thead>
+                        <tbody>
+                            @foreach (var pos in _detail.Positionen)
+                            {
+                                <tr @key="pos.Id" class="@(pos.Id == _posId ? "app-gewaehlt" : null)" tabindex="0" aria-current="@(pos.Id == _posId ? "true" : null)"
+                                    @onclick="() => Umschalten(pos)" @onkeydown="e => Taste(e, pos)">
+                                    <td>@pos.Leistung</td>
+                                    <td class="es-number">@ZahlEingabe.Anzeigen(pos.Menge)</td>
+                                    <td class="es-number">@(pos.Eingegangen > 0 || IstReparatur(pos) ? pos.Eingegangen : null)</td>
+                                    <td class="es-number">@Euro(pos.Preis)</td>
+                                    <td class="es-number">@Euro(pos.Menge * pos.Preis)</td>
+                                    <td>@pos.KundenPosition</td>
+                                    <td><input type="checkbox" name="erledigt-@pos.Id" aria-label="@pos.Leistung erledigt" checked="@pos.ErledigtKz" disabled="@(Gesperrt || _laeuft)"
+                                               @onclick:stopPropagation @onkeydown:stopPropagation @onchange="e => AusfuehrenAsync(() => ErledigtAsync(pos, e.Value is true))" /></td>
+                                </tr>
+                            }
+                        </tbody>
+                        <tfoot><tr><th colspan="4">Summe netto</th><th class="es-number" data-bereich="summe">@Euro(_detail.Positionen.Sum(p => p.Menge * p.Preis))</th><th colspan="2"></th></tr></tfoot>
+                    </table>
+                </div>
+            }
+            @if (Gesperrt)
+            {
+                <div class="es-hint">Der Auftrag ist abgeschlossen. Zum Ändern der Positionen den Status zurücksetzen.</div>
+            }
+            else
+            {
+                <form class="app-eingabezeile" @onsubmit="() => AusfuehrenAsync(PositionSpeichernAsync)" @onsubmit:preventDefault>
+                    <label class="es-field app-breit">
+                        <span class="es-label">Leistung</span>
+                        <select class="es-input" name="leistung" required @bind="_leistungId" @bind:after="LeistungGewechselt">
+                            <option value="">Bitte wählen</option>
+                            @foreach (var leistung in Leistungen.Where(l => l.AktivKz || l.Id == Gewaehlt?.LeistungId))
+                            {
+                                <option value="@leistung.Id">@leistung.Bezeichnung</option>
+                            }
+                        </select>
+                    </label>
+                    <label class="es-field app-schmal"><span class="es-label">Menge</span><input class="es-input" type="number" name="menge" min="0" step="any" required @bind="_menge" /></label>
+                    <label class="es-field app-schmal"><span class="es-label">Preis netto (€)</span><input class="es-input" type="number" name="preis" min="0" step="0.01" required @bind="_preis" /></label>
+                    <label class="es-field app-schmal"><span class="es-label">Pos. Kunde</span><input class="es-input" name="kundenposition" @bind="_kundenPosition" /></label>
+                    <button type="submit" class="es-button" data-aktion="position-speichern" disabled="@_laeuft">@(_posId is null ? "Hinzufügen" : "Übernehmen")</button>
+                    @if (_posId is not null)
+                    {
+                        <button type="button" class="es-button" data-aktion="position-entfernen" @onclick="() => _entfernen = true">Entfernen</button>
+                        <button type="button" class="es-button" data-aktion="position-abbrechen" @onclick="Leeren">Abbrechen</button>
+                    }
+                </form>
+            }
+        </div>
+        <DokumentListe Ziel="@($"{Pfad}/dokumente")" Dokumente="_detail.Dokumente" Geaendert="() => AusfuehrenAsync(DetailLadenAsync)" />
+    }
+</section>
+@if (_bedarf)
+{
+    <AuftragBedarfDialog Auftrag="Satz!" Geschlossen="() => _bedarf = false" />
+}
+else if (_eingangOffen)
+{
+    <EingangDialog Auftrag="Satz!" Kunden="Kunden" Positionen="Reparaturen" Angelegt="EingegangenAsync" Geschlossen="() => _eingangOffen = false" />
+}
+else if (_versand)
+{
+    <PflegeDialog Titel="@($"Als {AuftragRegeln.Text(_status)} markieren")" SpeichernText="Versand buchen" Speichern="VersendenAsync" Geschlossen="VersandGeschlossen">
+        <div>@(_detail!.BeiUns == 1 ? "1 Komponente ist noch bei uns. Für sie" : $"{_detail.BeiUns} Komponenten sind noch bei uns. Für sie") wird jetzt der Versand gebucht.</div>
+        <label class="es-field"><span class="es-label">Benutzer</span><input class="es-input" name="benutzer" required autofocus @bind="_benutzer" /></label>
+    </PflegeDialog>
+}
+else if (_entfernen && Gewaehlt is { } gewaehlt)
+{
+    <PflegeDialog Titel="Position entfernen" SpeichernText="Entfernen" Speichern="@(() => Client.LoeschenAsync($"{Pfad}/positionen/{gewaehlt.Id}"))" Geschlossen="EntferntAsync">
+        <div>Soll die Position „@gewaehlt.Leistung“ aus dem Auftrag entfernt werden?</div>
+    </PflegeDialog>
+}
+
+@code {
+    private ElementReference _kundeFeld;
+    private int? _kundeId;
+    private string? _kundenAuftragNr;
+    private DateOnly? _eingang;
+    private AuftragStatus _status = AuftragStatus.Beauftragt;
+    private string? _bemerkung;
+
+    private AuftragDetail? _detail;
+    private int? _posId;
+    private int? _leistungId;
+    private decimal? _menge = 1;
+    private decimal? _preis;
+    private string? _kundenPosition;
+
+    private readonly Aenderung _aenderung = new();
+    private bool _bedarf;
+    private bool _eingangOffen;
+    private bool _versand;
+    private string _benutzer = "";
+    private bool _entfernen;
+    private string? _fehler;
+    private bool _laeuft;
+
+    [Parameter] public AuftragDto? Satz { get; set; }
+    [Parameter, EditorRequired] public List<KundeDto> Kunden { get; set; } = [];
+    [Parameter, EditorRequired] public List<LeistungDto> Leistungen { get; set; } = [];
+    /// <summary>Kopfdaten oder Positionen wurden gespeichert. Liefert die Id des Auftrags.</summary>
+    [Parameter] public EventCallback<int> Geaendert { get; set; }
+    /// <summary>Meldung für den Benutzer. Die Seite zeigt sie, weil der Auftrag nach einem Statuswechsel aus der Liste verschwinden kann.</summary>
+    [Parameter] public EventCallback<string> Gemeldet { get; set; }
+
+    /// <summary>Ein Eingang wurde erfasst. Liefert die Ids der neuen Lebensläufe.</summary>
+    [Parameter] public EventCallback<List<int>> Eingegangen { get; set; }
+
+    private string Titel => Satz is null ? "Neuer Auftrag" : $"{Satz.Nummer} · {Satz.Kunde}";
+    // Ohne den Status, weil ihn auch ein Eingang oder Versand setzt. Er wird mit dem Satz verglichen.
+    private ITuple Stand => (_kundeId, _kundenAuftragNr, _eingang, _bemerkung);
+    private string Pfad => $"api/auftraege/{Satz!.Id}";
+    // Es zählt der gespeicherte Status, nicht die Auswahl.
+    private bool Gesperrt => Satz is not null && AuftragRegeln.Gruppe(Satz.Status) == AuftragGruppe.Abgeschlossen;
+    private AuftragPosDto? Gewaehlt => _detail?.Positionen.Find(p => p.Id == _posId);
+
+    private List<AuftragPosDto> Reparaturen => _detail?.Positionen.FindAll(IstReparatur) ?? [];
+
+    private static DateOnly Heute => Zeit.Tag(DateTime.UtcNow);
+
+    private static string Euro(decimal betrag) => $"{betrag.ToString("#,0.00", CultureInfo.GetCultureInfo("de-DE"))}\u00A0€";
+
+    private bool IstReparatur(AuftragPosDto pos) => Leistungen.Find(l => l.Id == pos.LeistungId)?.Leistungsart == Leistungsart.Reparatur;
+
+    // Nur einmal: Beim Neuladen der Liste sollen noch nicht gespeicherte Eingaben stehen bleiben.
+    protected override async Task OnInitializedAsync()
+    {
+        if (Satz is null)
+        {
+            _eingang = Heute;
+            _aenderung.Merken(Stand);
+            return;
+        }
+        (_kundeId, _kundenAuftragNr, _eingang, _status, _bemerkung) = (Satz.KundeId, Satz.KundenAuftragNr, Satz.Auftragseingang, Satz.Status, Satz.Bemerkung);
+        _aenderung.Merken(Stand);
+        await AusfuehrenAsync(DetailLadenAsync);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && Satz is null)
+            await _kundeFeld.FocusAsync();
+    }
+
+    private async Task<bool> AusfuehrenAsync(Func<Task> aktion)
+    {
+        if (_laeuft)
+            return false;
+        (_laeuft, _fehler) = (true, null);
+        try
+        {
+            await aktion();
+            return true;
+        }
+        catch (ServiceFehler e)
+        {
+            _fehler = e.Message;
+            return false;
+        }
+        finally
+        {
+            _laeuft = false;
+        }
+    }
+
+    private async Task DetailLadenAsync() => _detail = await Client.HolenAsync<AuftragDetail>(Pfad);
+
+    private Task KopfSpeichernAsync() => KopfSpeichernAsync(null);
+
+    /// <summary>Werden dabei Komponenten versendet, fragt es ohne Benutzer erst nach.</summary>
+    private async Task KopfSpeichernAsync(string? benutzer)
+    {
+        if (_kundeId is not { } kunde)
+            throw new ServiceFehler("Bitte einen Kunden wählen.");
+        if (Satz is not null && benutzer is null && Satz.Status != _status && AuftragRegeln.MitVersand(_status))
+        {
+            await DetailLadenAsync();
+            if (_detail!.BeiUns > 0)
+            {
+                (_versand, _benutzer) = (true, Sitzung.Benutzer);
+                return;
+            }
+        }
+        var stand = Stand;
+        var id = await Client.SpeichernAsync("api/auftraege", Satz?.Id, new AuftragEingabe(kunde, _status, _kundenAuftragNr, _eingang, _bemerkung, benutzer, Satz?.Status));
+        _aenderung.Merken(stand);
+        await Gemeldet.InvokeAsync(Satz is null ? "Auftrag angelegt." : Satz.Status == _status ? "Gespeichert." : $"Auftrag {Satz.Nummer} ist jetzt {AuftragRegeln.Text(_status)}.");
+        if (AuftragRegeln.Gruppe(_status) == AuftragGruppe.Abgeschlossen)
+            Leeren();
+        await Geaendert.InvokeAsync(id);
+        // Inzwischen kann jemand anders den Status geändert haben.
+        if (Satz is not null)
+            _status = Satz.Status;
+    }
+
+    private async Task VersendenAsync()
+    {
+        await KopfSpeichernAsync(_benutzer.Trim());
+        (Sitzung.Benutzer, _versand) = (_benutzer.Trim(), false);
+    }
+
+    private void VersandGeschlossen()
+    {
+        // Abgebrochen: Es gilt weiter der gespeicherte Status.
+        if (_versand)
+            (_status, _versand) = (Satz!.Status, false);
+    }
+
+    private async Task EingegangenAsync(List<int> neueIds)
+    {
+        // Der Service setzt den Status. Erneutes Speichern darf ihn nicht zurückdrehen.
+        _status = AuftragStatus.InArbeit;
+        await AusfuehrenAsync(DetailLadenAsync);
+        await Eingegangen.InvokeAsync(neueIds);
+    }
+
+    // Ein neues Angebot hat noch keinen Auftragseingang. Ein selbst eingetragenes Datum bleibt stehen.
+    private void StatusGewechselt()
+    {
+        if (Satz is not null)
+            return;
+        if (_status == AuftragStatus.Angeboten && _eingang == Heute)
+            _eingang = null;
+        else if (_status != AuftragStatus.Angeboten)
+            _eingang ??= Heute;
+    }
+
+    private async Task WeiterAsync(AuftragStatus naechster)
+    {
+        var bisher = _status;
+        _status = naechster;
+        if (!await AusfuehrenAsync(KopfSpeichernAsync))
+            _status = bisher;
+    }
+
+    private async Task PositionSpeichernAsync()
+    {
+        if (_leistungId is not { } leistung)
+            throw new ServiceFehler("Bitte eine Leistung wählen.");
+        if (_menge is not { } menge)
+            throw new ServiceFehler("Bitte eine Menge eingeben.");
+        await Client.SpeichernAsync($"{Pfad}/positionen", _posId, new AuftragPosEingabe(leistung, menge, _preis, _kundenPosition, Gewaehlt?.ErledigtKz ?? false));
+        Leeren();
+        await NachPositionAsync();
+    }
+
+    private async Task ErledigtAsync(AuftragPosDto pos, bool erledigt)
+    {
+        await Client.AendernAsync($"{Pfad}/positionen/{pos.Id}", new AuftragPosEingabe(pos.LeistungId, pos.Menge, pos.Preis, pos.KundenPosition, erledigt));
+        await NachPositionAsync();
+    }
+
+    private async Task NachPositionAsync()
+    {
+        await DetailLadenAsync();
+        await Geaendert.InvokeAsync(Satz!.Id);
+    }
+
+    private async Task EntferntAsync()
+    {
+        _entfernen = false;
+        await AusfuehrenAsync(async () =>
+        {
+            await DetailLadenAsync();
+            if (Gewaehlt is not null)
+                return;
+            Leeren();
+            await Geaendert.InvokeAsync(Satz!.Id);
+        });
+    }
+
+    private void LeistungGewechselt() => _preis = Leistungen.Find(l => l.Id == _leistungId)?.Preis;
+
+    private void Umschalten(AuftragPosDto pos)
+    {
+        if (Gesperrt)
+            return;
+        if (pos.Id == _posId)
+            Leeren();
+        else
+            // Die Division entfernt Nullen am Ende, sonst stünde 2,000 im Feld.
+            (_posId, _leistungId, _menge, _preis, _kundenPosition) = (pos.Id, pos.LeistungId, pos.Menge / 1.0000000000000000000000000000m, pos.Preis, pos.KundenPosition);
+    }
+
+    private void Taste(KeyboardEventArgs e, AuftragPosDto pos)
+    {
+        if (e.Key == "Enter")
+            Umschalten(pos);
+    }
+
+    private void Leeren() => (_posId, _leistungId, _menge, _preis, _kundenPosition) = (null, null, 1, null, null);
+}

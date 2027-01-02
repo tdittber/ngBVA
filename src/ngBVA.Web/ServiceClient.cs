@@ -33,6 +33,12 @@ public class ServiceClient(HttpClient http)
         return (await antwort.Content.ReadFromJsonAsync<NeueId>())!.Id;
     }
 
+    public async Task<EingangErgebnis> EingangAsync(int auftragId, EingangEingabe eingabe)
+    {
+        using var antwort = await SendenAsync(HttpMethod.Post, $"api/auftraege/{auftragId}/eingang", eingabe);
+        return (await antwort.Content.ReadFromJsonAsync<EingangErgebnis>())!;
+    }
+
     /// <summary>Löst eine Aktion aus, die nichts zurückgibt.</summary>
     public async Task SendenAsync(string pfad, object eingabe) => (await SendenAsync(HttpMethod.Post, pfad, eingabe)).Dispose();
 

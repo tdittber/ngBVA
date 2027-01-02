@@ -14,6 +14,9 @@ public static class Zeit
     public static string Monat(DateTime utc) =>
         TimeZoneInfo.ConvertTimeFromUtc(utc, _zone).ToString("MMMM yyyy", CultureInfo.GetCultureInfo("de-DE"));
 
+    /// <summary>Tag in deutscher Zeit.</summary>
+    public static DateOnly Tag(DateTime utc) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(utc, _zone));
+
     /// <summary>Mitternacht zu Beginn des Tages in deutscher Zeit.</summary>
     public static DateTimeOffset Tagesbeginn(DateOnly tag)
     {

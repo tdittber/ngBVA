@@ -5,6 +5,46 @@ namespace ngBVA.Daten.Dienste;
 
 public class StuecklisteDienst(BvaDbContext db)
 {
+    private async Task<Baum<TeiStuecklisteKategorie>> BaumAsync(CancellationToken ct) => new(await db.StuecklisteKategorien.AsNoTracking().ToListAsync(ct));
+
+    public Task<List<StuecklisteKategorieDto>> KategorienAsync(bool auchInaktive = false, CancellationToken ct = default) => db.StuecklisteKategorien
+        .Where(k => auchInaktive || k.AktivKz).OrderBy(k => k.Bezeichnung)
+        .Select(k => new StuecklisteKategorieDto(k.Id, k.Bezeichnung, k.ParentId, k.AktivKz)).ToListAsync(ct);
+
+    /// <summary>Legt ohne Id an, sonst ändert es. Null, wenn es die Kategorie nicht gibt.</summary>
+    public async Task<int?> KategorieSpeichernAsync(int? id, StuecklisteKategorieEingabe e, CancellationToken ct = default)
+    {
+        var bezeichnung = Pflichtfeld.Pruefen(e.Bezeichnung, "Bezeichnung");
+        // Nacheinander, sonst könnten zwei gleichzeitige Änderungen den Baum zu einem Kreis schließen.
+        await using var transaktion = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlAsync($"""LOCK TABLE "teiStuecklisteKategorie" IN SHARE ROW EXCLUSIVE MODE""", ct);
+        var kategorie = id is null
+            ? db.Add(new TeiStuecklisteKategorie { Bezeichnung = bezeichnung }).Entity
+            : await db.StuecklisteKategorien.FindAsync([id], ct);
+        if (kategorie is null)
+            return null;
+        if (e.ParentId is { } parent)
+            (await BaumAsync(ct)).EinordnungPruefen(id, parent);
+        (kategorie.Bezeichnung, kategorie.ParentId, kategorie.AktivKz) = (bezeichnung, e.ParentId, e.AktivKz ?? kategorie.AktivKz);
+        await db.SaveChangesAsync(ct);
+        await transaktion.CommitAsync(ct);
+        return kategorie.Id;
+    }
+
+    public Task<List<StuecklisteDto>> ListenAsync(bool auchInaktive = false, CancellationToken ct = default) =>
+        AlsDtoAsync(db.Stuecklisten.Where(s => auchInaktive || s.AktivKz).OrderBy(s => s.Bezeichnung), ct);
+
+    public async Task<StuecklisteDto?> HolenAsync(int id, CancellationToken ct = default) =>
+        (await AlsDtoAsync(db.Stuecklisten.Where(s => s.Id == id), ct)).SingleOrDefault();
+
+    private async Task<List<StuecklisteDto>> AlsDtoAsync(IQueryable<TeiStueckliste> abfrage, CancellationToken ct)
+    {
+        var listen = await abfrage.AsNoTracking().ToListAsync(ct);
+        var baum = await BaumAsync(ct);
+        return listen.ConvertAll(s => new StuecklisteDto(s.Id, s.Bezeichnung, s.Beschreibung, s.AktivKz, s.KategorieId,
+            s.KategorieId is { } kategorie ? baum.Pfad(kategorie) : null, s.GeaendertAm));
+    }
+
     /// <summary>Legt eine Position an oder ändert sie. Null, wenn es die Position in dieser Stückliste nicht gibt.</summary>
     public async Task<int?> PositionSpeichernAsync(int stuecklisteId, int? posId, PositionEingabe e, CancellationToken ct = default)
     {
@@ -41,12 +81,17 @@ public class StuecklisteDienst(BvaDbContext db)
             .Where(p => p.StuecklisteId == stuecklisteId && (p.Variante == null || p.Variante == variante))
             .GroupBy(p => new { p.TeilId, p.Teil.Bezeichnung }).Select(g => new { g.Key.TeilId, g.Key.Bezeichnung, Menge = g.Sum(p => p.Menge) })
             .OrderBy(x => x.Bezeichnung).ToListAsync(ct);
-        var bestaende = await BestaendeAsync(bedarf.ConvertAll(x => x.TeilId), ct);
+        return await GegenBestandAsync(bedarf.ConvertAll(x => (x.TeilId, x.Bezeichnung, x.Menge * anzahl)), ct);
+    }
 
+    /// <summary>Vergleicht den Bedarf mit dem Bestand. Jedes Teil darf nur einmal vorkommen.</summary>
+    public async Task<List<Verfuegbarkeit>> GegenBestandAsync(List<(int TeilId, string Teil, decimal Benoetigt)> bedarf, CancellationToken ct = default)
+    {
+        var bestaende = await BestaendeAsync(bedarf.ConvertAll(x => x.TeilId), ct);
         return bedarf.ConvertAll(x =>
         {
-            var (benoetigt, bestand) = (x.Menge * anzahl, bestaende[x.TeilId].Sum(b => b.Menge));
-            return new Verfuegbarkeit(x.TeilId, x.Bezeichnung, benoetigt, bestand, Math.Max(0, benoetigt - bestand), Vorschlagen([.. bestaende[x.TeilId]], benoetigt));
+            var bestand = bestaende[x.TeilId].Sum(b => b.Menge);
+            return new Verfuegbarkeit(x.TeilId, x.Teil, x.Benoetigt, bestand, Math.Max(0, x.Benoetigt - bestand), Vorschlagen([.. bestaende[x.TeilId]], x.Benoetigt));
         });
     }
 

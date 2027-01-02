@@ -1,0 +1,191 @@
+@* Kopf, Prüfschritte und Dokumente zum Prüfplan einer Leistung. Er entsteht mit der ersten Änderung. Mit @key je Leistung verwenden. *@
+@inject ServiceClient Client
+@inject Sitzung Sitzung
+
+<section class="app-detail app-pruefplan" aria-label="Prüfplan @Satz.Leistung">
+    <div class="app-detail-kopf">
+        <h2 class="es-section-title">@Satz.Leistung</h2>
+        <span class="es-hint">@(Satz.GeaendertAm is { } am ? $"geändert {Zeit.Anzeigen(am)}, {Satz.GeaendertVon}" : "noch kein Prüfplan")</span>
+        <div class="app-kartenaktionen app-rechts">
+            <SpeichernKnopf Formular="pruefplan-kopf" Offen="_eingangspruefung != _gespeichert" AuchOffen="_schrittOffen" Laeuft="_laeuft" />
+        </div>
+    </div>
+    @if (_fehler is not null)
+    {
+        <div class="es-error-bar" role="alert">@_fehler</div>
+    }
+    <form id="pruefplan-kopf" class="app-eingabezeile" data-bereich="kopf" @onsubmit="() => AusfuehrenAsync(KopfSpeichernAsync)" @onsubmit:preventDefault>
+        <label class="es-check"><input type="checkbox" name="eingangspruefung" @bind="_eingangspruefung" /> Eingangsprüfung notwendig</label>
+        @* Gilt für jede Änderung auf dieser Seite, auch an Prüfschritten und Dokumenten. *@
+        <label class="es-field"><span class="es-label">Benutzer</span><input class="es-input" name="benutzer" required @bind="_benutzer" @bind:after="() => Sitzung.Benutzer = _benutzer.Trim()" /></label>
+    </form>
+    @if (_detail is not null)
+    {
+        <div class="app-abschnitt app-waehlbar" data-bereich="schritte">
+            <div class="app-detail-kopf">
+                <h3 class="es-card-title">Prüfschritte</h3>
+                @if (_detail.Schritte.Exists(s => !s.AktivKz))
+                {
+                    <label class="es-check app-rechts"><input type="checkbox" name="auch-inaktive-schritte" @bind="_auchInaktive" /> Auch inaktive Prüfschritte</label>
+                }
+            </div>
+            @if (Sichtbare.Count == 0)
+            {
+                <div class="es-hint">Noch keine Prüfschritte vorhanden.</div>
+            }
+            else
+            {
+                <div class="app-tabelle-rollen">
+                    <table class="es-table">
+                        <thead><tr><th>Nr</th><th>Prüfschritt</th><th>Art</th><th class="es-number">Untere Grenze</th><th class="es-number">Obere Grenze</th><th>Einheit</th><th class="es-number">Dokumente</th></tr></thead>
+                        <tbody>
+                            @foreach (var schritt in Sichtbare)
+                            {
+                                var gewaehlt = schritt.Id == _schrittId;
+                                <tr @key="schritt.Id" class="@(gewaehlt ? "app-gewaehlt" : schritt.AktivKz ? null : "es-inactive")" tabindex="0" aria-current="@(gewaehlt ? "true" : null)"
+                                    @onclick="() => WaehlenAsync(schritt.Id)" @onkeydown="@(e => e.Key == "Enter" ? WaehlenAsync(schritt.Id) : Task.CompletedTask)">
+                                    <td>@(schritt.AktivKz ? Aktive.IndexOf(schritt) + 1 : null)</td>
+                                    <td>@schritt.Bezeichnung</td>
+                                    <td>@PruefplanRegeln.Text(schritt.Art)</td>
+                                    <td class="es-number">@(schritt.UntereGrenze is { } von ? ZahlEingabe.Anzeigen(von) : null)</td>
+                                    <td class="es-number">@(schritt.ObereGrenze is { } bis ? ZahlEingabe.Anzeigen(bis) : null)</td>
+                                    <td>@schritt.Einheit</td>
+                                    <td class="es-number">@(schritt.Dokumente.Count > 0 ? schritt.Dokumente.Count : null)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <PruefschrittFormular @key="_formularNummer" LeistungId="Satz.LeistungId" Satz="Gewaehlt" Einheiten="_einheiten" Erster="Gewaehlt is not null && Aktive.FirstOrDefault() == Gewaehlt"
+                                  Letzter="Gewaehlt is not null && Aktive.LastOrDefault() == Gewaehlt" OffenGeaendert="offen => _schrittOffen = offen" Gespeichert="SchrittGespeichertAsync"
+                                  Verschoben="NeuLadenAsync" Abgebrochen="() => Oeffnen(null)" />
+            @if (Gewaehlt is { } mitDokumenten)
+            {
+                @* Als Text, damit der Schlüssel nie mit der Nummer des Formulars übereinstimmt. *@
+                <DokumentListe @key="@($"dokumente-{mitDokumenten.Id}")" Titel="Dokumente zum Prüfschritt" Bereich="schritt-dokumente" Ziel="@($"{Pfad}/schritte/{mitDokumenten.Id}/dokumente")" Dokumente="mitDokumenten.Dokumente" Geaendert="NeuLadenAsync" />
+            }
+        </div>
+        @if (Satz.GeaendertAm is not null)
+        {
+            <DokumentListe Titel="Dokumente zum Prüfplan" Bereich="plan-dokumente" Ziel="@($"{Pfad}/dokumente")" Dokumente="_detail.Dokumente" Geaendert="NeuLadenAsync" />
+        }
+    }
+</section>
+
+@code {
+    private bool _eingangspruefung;
+    private bool _gespeichert;
+    private PruefplanDto? _bisher;
+    private string _benutzer = "";
+    private PruefplanDetail? _detail;
+    private List<EinheitAuswahl> _einheiten = [];
+    private int? _schrittId;
+    private int _formularNummer;
+    private bool _schrittOffen;
+    private bool _auchInaktive;
+    private string? _fehler;
+    private bool _laeuft;
+    private bool _neuLaden;
+
+    [Parameter, EditorRequired] public PruefplanDto Satz { get; set; } = null!;
+    [Parameter] public EventCallback Geaendert { get; set; }
+    [CascadingParameter] private UngespeichertSchutz? Schutz { get; set; }
+
+    private string Pfad => $"api/pruefplaene/{Satz.LeistungId}";
+    private List<PruefschrittDto> Aktive => _detail!.Schritte.FindAll(s => s.AktivKz);
+    private List<PruefschrittDto> Sichtbare => _auchInaktive ? _detail!.Schritte : Aktive;
+    private PruefschrittDto? Gewaehlt => _detail!.Schritte.Find(s => s.Id == _schrittId);
+
+    protected override Task OnInitializedAsync()
+    {
+        _benutzer = Sitzung.Benutzer;
+        return AusfuehrenAsync(async () =>
+        {
+            _einheiten = await Client.HolenAsync<List<EinheitAuswahl>>("api/einheitkataloge/einheiten");
+            await LadenAsync();
+        });
+    }
+
+    // Nach dem Neuladen gilt auch, was andere geändert haben, außer hier ist etwas ungespeichert.
+    protected override void OnParametersSet()
+    {
+        if (Satz == _bisher)
+            return;
+        if (_eingangspruefung == _gespeichert)
+            _eingangspruefung = Satz.EingangspruefungKz;
+        (_bisher, _gespeichert) = (Satz, Satz.EingangspruefungKz);
+    }
+
+    private async Task LadenAsync() => _detail = await Client.HolenAsync<PruefplanDetail>(Pfad);
+
+    private async Task AusfuehrenAsync(Func<Task> aktion)
+    {
+        if (_laeuft)
+            return;
+        (_laeuft, _fehler) = (true, null);
+        try
+        {
+            await aktion();
+        }
+        catch (ServiceFehler e)
+        {
+            _fehler = e.Message;
+        }
+        finally
+        {
+            _laeuft = false;
+        }
+        if (_neuLaden)
+        {
+            _neuLaden = false;
+            await NeuLadenAsync();
+        }
+    }
+
+    private async Task KopfSpeichernAsync()
+    {
+        var eingangspruefung = _eingangspruefung;
+        await Client.AendernAsync(Pfad, new PruefplanEingabe(eingangspruefung, _benutzer));
+        _gespeichert = eingangspruefung;
+        await Geaendert.InvokeAsync();
+    }
+
+    /// <summary>Ein begonnener Prüfschritt und geänderte Kopfdaten bleiben dabei stehen. Läuft gerade etwas, wird danach geladen.</summary>
+    private Task NeuLadenAsync()
+    {
+        if (_laeuft)
+        {
+            _neuLaden = true;
+            return Task.CompletedTask;
+        }
+        return AusfuehrenAsync(async () =>
+        {
+            await LadenAsync();
+            await Geaendert.InvokeAsync();
+        });
+    }
+
+    private Task SchrittGespeichertAsync()
+    {
+        Oeffnen(null);
+        return NeuLadenAsync();
+    }
+
+    // Die Kopfdaten bleiben beim Wechsel stehen, gefragt wird deshalb nur nach dem Prüfschritt.
+    private Task WaehlenAsync(int id)
+    {
+        if (id == _schrittId)
+            return Task.CompletedTask;
+        Task Wechseln()
+        {
+            Oeffnen(id);
+            StateHasChanged();
+            return Task.CompletedTask;
+        }
+        return Schutz?.FragenAsync(Wechseln, _schrittOffen) ?? Wechseln();
+    }
+
+    // Mit neuer Nummer beginnt das Formular von vorn.
+    private void Oeffnen(int? id) => (_schrittId, _schrittOffen, _formularNummer) = (id, false, _formularNummer + 1);
+}
